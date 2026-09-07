@@ -6,3 +6,4 @@ node_modules/
 .DS_Store
 tsconfig.tsbuildinfo
 ref/
+research/artifacts/

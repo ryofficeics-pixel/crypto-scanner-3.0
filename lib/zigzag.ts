@@ -1,13 +1,3 @@
-// lib/zigzag.ts
-// TypeScript reimplementation of the core algorithm behind jbn/ZigZag:
-// identify swing highs/lows by requiring a minimum % retracement before
-// flipping direction. This produces the pivot points used for market
-// structure (BOS/CHoCH) and chart pattern detection.
-//
-// v3.0 fix: flush the trailing (still-forming) extreme at the end of the loop
-// so the most recent swing is always included in pivot output. Without this,
-// the latest BOS/CHoCH event is often invisible to detectStructure.
-
 import type { Candle } from "./binance";
 
 export interface Pivot {
@@ -15,144 +5,157 @@ export interface Pivot {
   price: number;
   type: "high" | "low";
   time: number;
+  confirmedAt: number;
+  confirmed: true;
 }
 
-/**
- * deviation: minimum % move required to confirm a new pivot (filters noise).
- * 1.5-3% works well on 15m-4h crypto data; lower = more pivots (noisier),
- * higher = fewer, more significant pivots.
- */
-export function computeZigZag(candles: Candle[], deviationPct = 2): Pivot[] {
-  if (candles.length < 3) return [];
+export interface DevelopingPivot {
+  index: number;
+  price: number;
+  type: "high" | "low";
+  time: number;
+  confirmed: false;
+}
 
-  const pivots: Pivot[] = [];
+export interface SwingState {
+  confirmed: Pivot[];
+  developing: DevelopingPivot | null;
+}
+
+export type StructureEvent = "BOS_BULLISH" | "BOS_BEARISH" | "CHOCH_BULLISH" | "CHOCH_BEARISH" | "NONE";
+
+export interface StructureSnapshot {
+  trend: "up" | "down" | "range";
+  event: StructureEvent;
+  level: number | null;
+  brokenAt: number | null;
+  confirmed: boolean;
+  breakMode: "close" | "wick";
+}
+
+export function computeSwingState(candles: Candle[], deviationPct = 2): SwingState {
+  if (candles.length < 3) return { confirmed: [], developing: null };
+
+  const confirmed: Pivot[] = [];
   let trend: "up" | "down" | null = null;
-  let lastPivotPrice = candles[0].close;
   let extremeHigh = candles[0].high;
   let extremeHighIdx = 0;
   let extremeLow = candles[0].low;
   let extremeLowIdx = 0;
 
+  const addPivot = (index: number, price: number, type: Pivot["type"], confirmedAt: number) => {
+    const previous = confirmed.at(-1);
+    if (previous?.index === index && previous.type === type) return;
+    confirmed.push({ index, price, type, time: candles[index].closeTime, confirmedAt, confirmed: true });
+  };
+
   for (let i = 1; i < candles.length; i++) {
-    const c = candles[i];
+    const candle = candles[i];
+    if (candle.high > extremeHigh) { extremeHigh = candle.high; extremeHighIdx = i; }
+    if (candle.low < extremeLow) { extremeLow = candle.low; extremeLowIdx = i; }
 
     if (trend === null) {
-      const upMove   = ((c.high - lastPivotPrice) / lastPivotPrice) * 100;
-      const downMove = ((lastPivotPrice - c.low) / lastPivotPrice) * 100;
-      if (upMove >= deviationPct) {
+      const rise = ((candle.high - extremeLow) / extremeLow) * 100;
+      const fall = ((extremeHigh - candle.low) / extremeHigh) * 100;
+      if (rise >= deviationPct && extremeLowIdx < i) {
+        addPivot(extremeLowIdx, extremeLow, "low", i);
         trend = "up";
-        extremeHigh = c.high;
+        extremeHigh = candle.high;
         extremeHighIdx = i;
-      } else if (downMove >= deviationPct) {
+      } else if (fall >= deviationPct && extremeHighIdx < i) {
+        addPivot(extremeHighIdx, extremeHigh, "high", i);
         trend = "down";
-        extremeLow = c.low;
+        extremeLow = candle.low;
         extremeLowIdx = i;
       }
       continue;
     }
 
     if (trend === "up") {
-      if (c.high > extremeHigh) {
-        extremeHigh = c.high;
-        extremeHighIdx = i;
-      }
-      const retrace = ((extremeHigh - c.low) / extremeHigh) * 100;
-      if (retrace >= deviationPct) {
-        pivots.push({
-          index: extremeHighIdx,
-          price: extremeHigh,
-          type: "high",
-          time: candles[extremeHighIdx].closeTime
-        });
-        lastPivotPrice = extremeHigh;
+      const retrace = ((extremeHigh - candle.low) / extremeHigh) * 100;
+      if (retrace >= deviationPct && extremeHighIdx < i) {
+        addPivot(extremeHighIdx, extremeHigh, "high", i);
         trend = "down";
-        extremeLow = c.low;
+        extremeLow = candle.low;
         extremeLowIdx = i;
       }
     } else {
-      if (c.low < extremeLow) {
-        extremeLow = c.low;
-        extremeLowIdx = i;
-      }
-      const retrace = ((c.high - extremeLow) / extremeLow) * 100;
-      if (retrace >= deviationPct) {
-        pivots.push({
-          index: extremeLowIdx,
-          price: extremeLow,
-          type: "low",
-          time: candles[extremeLowIdx].closeTime
-        });
-        lastPivotPrice = extremeLow;
+      const retrace = ((candle.high - extremeLow) / extremeLow) * 100;
+      if (retrace >= deviationPct && extremeLowIdx < i) {
+        addPivot(extremeLowIdx, extremeLow, "low", i);
         trend = "up";
-        extremeHigh = c.high;
+        extremeHigh = candle.high;
         extremeHighIdx = i;
       }
     }
   }
 
-  // Flush the trailing extreme that has been tracked but not yet confirmed
-  // by a reversal. Without this, the most recent swing high/low is invisible
-  // to detectStructure and pattern detection.
-  if (trend === "up" && extremeHighIdx > (pivots[pivots.length - 1]?.index ?? -1)) {
-    pivots.push({
-      index: extremeHighIdx,
-      price: extremeHigh,
-      type: "high",
-      time: candles[extremeHighIdx].closeTime
-    });
-  } else if (trend === "down" && extremeLowIdx > (pivots[pivots.length - 1]?.index ?? -1)) {
-    pivots.push({
-      index: extremeLowIdx,
-      price: extremeLow,
-      type: "low",
-      time: candles[extremeLowIdx].closeTime
-    });
-  }
+  const developing: DevelopingPivot | null = trend === "up"
+    ? { index: extremeHighIdx, price: extremeHigh, type: "high", time: candles[extremeHighIdx].closeTime, confirmed: false }
+    : trend === "down"
+      ? { index: extremeLowIdx, price: extremeLow, type: "low", time: candles[extremeLowIdx].closeTime, confirmed: false }
+      : null;
 
-  return pivots;
+  return { confirmed, developing };
 }
 
-export type StructureEvent =
-  | "BOS_BULLISH"
-  | "BOS_BEARISH"
-  | "CHOCH_BULLISH"
-  | "CHOCH_BEARISH"
-  | "NONE";
+export function computeZigZag(candles: Candle[], deviationPct = 2): Pivot[] {
+  return computeSwingState(candles, deviationPct).confirmed;
+}
 
-/**
- * Determines market structure state from the last few confirmed pivots.
- *
- * BOS  (Break of Structure) = price continues in the trend direction,
- *       breaking beyond the prior same-type pivot.
- * CHoCH (Change of Character) = price breaks structure in the OPPOSITE
- *       direction — potential trend reversal.
- */
+function inferTrend(pivots: Pivot[]): StructureSnapshot["trend"] {
+  const highs = pivots.filter((pivot) => pivot.type === "high").slice(-2);
+  const lows = pivots.filter((pivot) => pivot.type === "low").slice(-2);
+  if (highs.length < 2 || lows.length < 2) return "range";
+  if (highs[1].price > highs[0].price && lows[1].price > lows[0].price) return "up";
+  if (highs[1].price < highs[0].price && lows[1].price < lows[0].price) return "down";
+  return "range";
+}
+
 export function detectStructure(
-  pivots: Pivot[]
-): { event: StructureEvent; trend: "up" | "down" | "ranging" } {
-  if (pivots.length < 4) return { event: "NONE", trend: "ranging" };
+  candles: Candle[],
+  pivots: Pivot[],
+  breakMode: "close" | "wick" = "close"
+): StructureSnapshot {
+  let latest: StructureSnapshot | null = null;
+  let latestPivotConfirmedAt = -1;
 
-  const highs = pivots.filter((p) => p.type === "high").slice(-3);
-  const lows  = pivots.filter((p) => p.type === "low").slice(-3);
+  for (const pivot of pivots) {
+    for (let index = pivot.confirmedAt + 1; index < candles.length; index++) {
+      const candle = candles[index];
+      const broken = pivot.type === "high"
+        ? (breakMode === "close" ? candle.close > pivot.price : candle.high > pivot.price)
+        : (breakMode === "close" ? candle.close < pivot.price : candle.low < pivot.price);
+      if (!broken) continue;
 
-  if (highs.length < 2 || lows.length < 2) return { event: "NONE", trend: "ranging" };
+      const priorTrend = inferTrend(pivots.filter((candidate) => candidate.confirmedAt < index && candidate.index <= pivot.index));
+      const bullish = pivot.type === "high";
+      const event: StructureEvent = bullish
+        ? (priorTrend === "down" ? "CHOCH_BULLISH" : "BOS_BULLISH")
+        : (priorTrend === "up" ? "CHOCH_BEARISH" : "BOS_BEARISH");
+      const candidate: StructureSnapshot = {
+        trend: bullish ? "up" : "down",
+        event,
+        level: pivot.price,
+        brokenAt: index,
+        confirmed: true,
+        breakMode,
+      };
+      if (!latest || index > (latest.brokenAt ?? -1) || (index === latest.brokenAt && pivot.confirmedAt > latestPivotConfirmedAt)) {
+        latest = candidate;
+        latestPivotConfirmedAt = pivot.confirmedAt;
+      }
+      break;
+    }
+  }
 
-  const higherHighs = highs[highs.length - 1].price > highs[highs.length - 2].price;
-  const higherLows  = lows[lows.length - 1].price  > lows[lows.length - 2].price;
-  const lowerHighs  = highs[highs.length - 1].price < highs[highs.length - 2].price;
-  const lowerLows   = lows[lows.length - 1].price  < lows[lows.length - 2].price;
-
-  let trend: "up" | "down" | "ranging" = "ranging";
-  if (higherHighs && higherLows)   trend = "up";
-  else if (lowerHighs && lowerLows) trend = "down";
-
-  const lastPivot = pivots[pivots.length - 1];
-  let event: StructureEvent = "NONE";
-
-  if      (trend === "up"   && lastPivot.type === "low"  && higherLows)  event = "BOS_BULLISH";
-  else if (trend === "down" && lastPivot.type === "high" && lowerHighs)  event = "BOS_BEARISH";
-  else if (lastPivot.type === "low"  && lowerLows   && trend !== "down") event = "CHOCH_BEARISH";
-  else if (lastPivot.type === "high" && higherHighs && trend !== "up")   event = "CHOCH_BULLISH";
-
-  return { event, trend };
+  if (latest) return latest;
+  return {
+    trend: inferTrend(pivots),
+    event: "NONE",
+    level: null,
+    brokenAt: null,
+    confirmed: false,
+    breakMode,
+  };
 }

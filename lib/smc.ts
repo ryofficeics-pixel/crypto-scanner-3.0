@@ -1,12 +1,3 @@
-// lib/smc.ts
-// Reimplements core concepts from joshyattridge/smart-money-concepts in TypeScript:
-// - Order Blocks: last opposite candle before a strong impulsive move (institutional entry zone)
-// - Fair Value Gaps (FVG): 3-candle imbalance where price likely returns to fill
-// - Liquidity zones: equal highs/lows where stop-loss clusters sit (sweep targets)
-//
-// v3.0 fix: liquidity tolerance raised from 0.15% → 0.5% so clusters actually fire
-// on real market data (0.15% was far too tight for crypto pivots).
-
 import type { Candle } from "./binance";
 import type { Pivot } from "./zigzag";
 
@@ -28,115 +19,119 @@ export interface FairValueGap {
 }
 
 export interface LiquidityZone {
-  price: number;
   type: "buy_side" | "sell_side";
+  level: number;
   touches: number;
+  firstIndex: number;
+  lastIndex: number;
+  confirmedAt: number;
+  swept: boolean;
+  sweptIndex?: number;
+  reclaimed: boolean;
+  reclaimedIndex?: number;
 }
 
-// 1.2% body move qualifies as a "strong" impulsive candle for OB detection
 const IMPULSE_THRESHOLD = 0.012;
-
-// 0.5% tolerance for clustering equal highs/lows into a liquidity zone.
-// 0.15% was too tight — real pivot clusters in crypto span 0.3-0.8%.
 const LIQUIDITY_TOLERANCE_PCT = 0.5;
 
 export function findOrderBlocks(candles: Candle[]): OrderBlock[] {
   const blocks: OrderBlock[] = [];
-
-  for (let i = 1; i < candles.length - 1; i++) {
-    const cur      = candles[i];
-    const next     = candles[i + 1];
-    const bodyMove = (next.close - cur.close) / cur.close;
-
-    // Bullish OB: down-candle immediately before a strong up-move
-    if (cur.close < cur.open && bodyMove >= IMPULSE_THRESHOLD) {
-      blocks.push({
-        index: i, type: "bullish",
-        top: cur.high, bottom: cur.low,
-        time: cur.closeTime, mitigated: false
-      });
-    }
-    // Bearish OB: up-candle immediately before a strong down-move
-    if (cur.close > cur.open && bodyMove <= -IMPULSE_THRESHOLD) {
-      blocks.push({
-        index: i, type: "bearish",
-        top: cur.high, bottom: cur.low,
-        time: cur.closeTime, mitigated: false
-      });
+  for (let index = 1; index < candles.length - 1; index++) {
+    const current = candles[index];
+    const next = candles[index + 1];
+    const move = (next.close - current.close) / current.close;
+    if (current.close < current.open && move >= IMPULSE_THRESHOLD) {
+      blocks.push({ index, type: "bullish", top: current.high, bottom: current.low, time: current.closeTime, mitigated: false });
+    } else if (current.close > current.open && move <= -IMPULSE_THRESHOLD) {
+      blocks.push({ index, type: "bearish", top: current.high, bottom: current.low, time: current.closeTime, mitigated: false });
     }
   }
 
-  // Mark mitigated: any later candle that trades through the OB range
-  for (const ob of blocks) {
-    for (let j = ob.index + 2; j < candles.length; j++) {
-      if (candles[j].low <= ob.top && candles[j].high >= ob.bottom) {
-        ob.mitigated = true;
-        break;
-      }
-    }
+  for (const block of blocks) {
+    block.mitigated = candles.slice(block.index + 2).some((candle) => candle.low <= block.top && candle.high >= block.bottom);
   }
-
-  // Keep only the most recent 15 blocks (older ones are less relevant)
   return blocks.slice(-15);
 }
 
 export function findFairValueGaps(candles: Candle[]): FairValueGap[] {
   const gaps: FairValueGap[] = [];
-
-  for (let i = 2; i < candles.length; i++) {
-    const a = candles[i - 2];
-    const c = candles[i];
-
-    // Bullish FVG: gap up between candle[i-2].high and candle[i].low
-    if (a.high < c.low) {
-      gaps.push({ index: i - 1, type: "bullish", top: c.low, bottom: a.high, filled: false });
-    }
-    // Bearish FVG: gap down between candle[i-2].low and candle[i].high
-    if (a.low > c.high) {
-      gaps.push({ index: i - 1, type: "bearish", top: a.low, bottom: c.high, filled: false });
+  for (let index = 2; index < candles.length; index++) {
+    const previous = candles[index - 2];
+    const current = candles[index];
+    if (previous.high < current.low) {
+      gaps.push({ index: index - 1, type: "bullish", top: current.low, bottom: previous.high, filled: false });
+    } else if (previous.low > current.high) {
+      gaps.push({ index: index - 1, type: "bearish", top: previous.low, bottom: current.high, filled: false });
     }
   }
 
-  // Mark filled: any later candle that trades back into the gap range
   for (const gap of gaps) {
-    for (let j = gap.index + 2; j < candles.length; j++) {
-      if (candles[j].low <= gap.top && candles[j].high >= gap.bottom) {
-        gap.filled = true;
-        break;
-      }
-    }
+    gap.filled = candles.slice(gap.index + 2).some((candle) => candle.low <= gap.top && candle.high >= gap.bottom);
   }
-
   return gaps.slice(-10);
 }
 
+function buildZones(points: Pivot[], type: LiquidityZone["type"], tolerancePct: number): LiquidityZone[] {
+  const zones: LiquidityZone[] = [];
+  const used = new Set<number>();
+  for (let index = 0; index < points.length; index++) {
+    if (used.has(index)) continue;
+    const cluster = [points[index]];
+    for (let candidate = index + 1; candidate < points.length; candidate++) {
+      if (used.has(candidate)) continue;
+      const distance = Math.abs(points[index].price - points[candidate].price) / points[index].price * 100;
+      if (distance <= tolerancePct) {
+        cluster.push(points[candidate]);
+        used.add(candidate);
+      }
+    }
+    used.add(index);
+    if (cluster.length < 2) continue;
+    zones.push({
+      type,
+      level: cluster.reduce((sum, point) => sum + point.price, 0) / cluster.length,
+      touches: cluster.length,
+      firstIndex: Math.min(...cluster.map((point) => point.index)),
+      lastIndex: Math.max(...cluster.map((point) => point.index)),
+      confirmedAt: Math.max(...cluster.map((point) => point.confirmedAt)),
+      swept: false,
+      reclaimed: false,
+    });
+  }
+  return zones;
+}
+
+// Terminology follows the referenced SMC implementation: liquidity above clustered highs is buy-side,
+// while liquidity below clustered lows is sell-side. A pool is a sweep target, not support or resistance.
 export function findLiquidityZones(
   pivots: Pivot[],
+  candles: Candle[] = [],
   tolerancePct = LIQUIDITY_TOLERANCE_PCT
 ): LiquidityZone[] {
-  const zones: LiquidityZone[] = [];
-  const highs = pivots.filter((p) => p.type === "high");
-  const lows  = pivots.filter((p) => p.type === "low");
+  const zones = [
+    ...buildZones(pivots.filter((pivot) => pivot.type === "high"), "buy_side", tolerancePct),
+    ...buildZones(pivots.filter((pivot) => pivot.type === "low"), "sell_side", tolerancePct),
+  ];
 
-  const cluster = (points: Pivot[], type: "buy_side" | "sell_side") => {
-    const used = new Set<number>();
-    for (let i = 0; i < points.length; i++) {
-      if (used.has(i)) continue;
-      let touches = 1;
-      for (let j = i + 1; j < points.length; j++) {
-        if (used.has(j)) continue;
-        const diff = (Math.abs(points[i].price - points[j].price) / points[i].price) * 100;
-        if (diff <= tolerancePct) {
-          touches++;
-          used.add(j);
+  for (const zone of zones) {
+    for (let index = zone.confirmedAt; index < candles.length; index++) {
+      const candle = candles[index];
+      const swept = zone.type === "buy_side" ? candle.high > zone.level : candle.low < zone.level;
+      if (!swept) continue;
+      zone.swept = true;
+      zone.sweptIndex = index;
+      for (let reclaimIndex = index; reclaimIndex < Math.min(candles.length, index + 4); reclaimIndex++) {
+        const close = candles[reclaimIndex].close;
+        const reclaimed = zone.type === "buy_side" ? close < zone.level : close > zone.level;
+        if (reclaimed) {
+          zone.reclaimed = true;
+          zone.reclaimedIndex = reclaimIndex;
+          break;
         }
       }
-      if (touches >= 2) zones.push({ price: points[i].price, type, touches });
-      used.add(i);
+      break;
     }
-  };
+  }
 
-  cluster(highs, "sell_side");
-  cluster(lows,  "buy_side");
-  return zones;
+  return zones.sort((a, b) => a.level - b.level);
 }

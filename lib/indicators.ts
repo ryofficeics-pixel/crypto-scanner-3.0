@@ -21,7 +21,7 @@ export interface IndicatorSnapshot {
   ema50Prev: number | null;
   macdHist: number | null;
   macdHistPrev: number | null;
-  macdHistPrev2: number | null; // two bars ago — for acceleration slope
+  macdHistPrev2: number | null; // two bars ago, for acceleration slope
   macdLine: number | null;
   macdSignal: number | null;
   bbUpper: number | null;
@@ -42,6 +42,10 @@ export interface IndicatorSnapshot {
 function last<T>(arr: T[], offset = 0): T | null {
   const idx = arr.length - 1 - offset;
   return idx >= 0 ? arr[idx] : null;
+}
+
+function finiteOrNull(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 /**
@@ -155,7 +159,7 @@ function computeObvDivergence(candles: Candle[], lookback = 20): ObvDivergence {
  *
  * True intraday VWAP resets at session open. Since we don't have
  * tick data, we approximate using OHLC/4 as typical price over
- * the last `period` candles — this is the standard "rolling VWAP"
+ * the last `period` candles, which is the standard "rolling VWAP"
  * approach used in freqtrade community strategies.
  *
  * Returns % distance of current close from VWAP.
@@ -212,28 +216,28 @@ export function computeIndicators(candles: Candle[]): IndicatorSnapshot {
   const prevStoch = last(stochRsiSeries, 1);
 
   return {
-    rsi:           last(rsiSeries, 0),
-    rsiPrev:       last(rsiSeries, 1),
-    ema20:         last(ema20Series, 0),
-    ema50:         last(ema50Series, 0),
-    ema200:        last(ema200Series, 0),
-    ema20Prev:     last(ema20Series, 1),
-    ema50Prev:     last(ema50Series, 1),
-    macdHist:      lastMacd?.histogram ?? null,
-    macdHistPrev:  prevMacd?.histogram ?? null,
-    macdHistPrev2: prev2Macd?.histogram ?? null,
-    macdLine:      lastMacd?.MACD      ?? null,
-    macdSignal:    lastMacd?.signal    ?? null,
-    bbUpper:       lastBb?.upper  ?? null,
-    bbLower:       lastBb?.lower  ?? null,
-    bbMiddle:      lastBb?.middle ?? null,
-    stochRsiK:     lastStoch?.k ?? null,
-    stochRsiKPrev: prevStoch?.k ?? null,
-    stochRsiD:     lastStoch?.d ?? null,
-    atr:           last(atrSeries, 0),
-    volume:        volumes[volumes.length - 1] ?? 0,
-    volumeAvg20,
-    close:         closes[closes.length - 1] ?? 0,
+    rsi:           finiteOrNull(last(rsiSeries, 0)),
+    rsiPrev:       finiteOrNull(last(rsiSeries, 1)),
+    ema20:         finiteOrNull(last(ema20Series, 0)),
+    ema50:         finiteOrNull(last(ema50Series, 0)),
+    ema200:        finiteOrNull(last(ema200Series, 0)),
+    ema20Prev:     finiteOrNull(last(ema20Series, 1)),
+    ema50Prev:     finiteOrNull(last(ema50Series, 1)),
+    macdHist:      finiteOrNull(lastMacd?.histogram),
+    macdHistPrev:  finiteOrNull(prevMacd?.histogram),
+    macdHistPrev2: finiteOrNull(prev2Macd?.histogram),
+    macdLine:      finiteOrNull(lastMacd?.MACD),
+    macdSignal:    finiteOrNull(lastMacd?.signal),
+    bbUpper:       finiteOrNull(lastBb?.upper),
+    bbLower:       finiteOrNull(lastBb?.lower),
+    bbMiddle:      finiteOrNull(lastBb?.middle),
+    stochRsiK:     finiteOrNull(lastStoch?.k),
+    stochRsiKPrev: finiteOrNull(prevStoch?.k),
+    stochRsiD:     finiteOrNull(lastStoch?.d),
+    atr:           finiteOrNull(last(atrSeries, 0)),
+    volume:        Number.isFinite(volumes.at(-1)) ? volumes.at(-1)! : 0,
+    volumeAvg20:   finiteOrNull(volumeAvg20),
+    close:         Number.isFinite(closes.at(-1)) ? closes.at(-1)! : 0,
     haTrend:       computeHaTrend(candles),
     obvDivergence: computeObvDivergence(candles),
     vwapDist:      computeVwapDist(candles),

@@ -33,7 +33,7 @@ function linearSlope(values: number[]): number {
  * Market regime classifier.
  *
  * Uses price action + existing indicators to classify each symbol's current
- * market regime. This feeds into signal strength — trend-following setups
+ * market regime. This feeds into signal strength: trend-following setups
  * are favored in trending regimes, mean-reversion/grid setups in ranging or
  * mean_reverting regimes, and all signals are down-weighted in volatile regimes.
  */
@@ -42,28 +42,18 @@ export function classifyRegime(
   ind: IndicatorSnapshot
 ): RegimeSnapshot {
   const closes = candles.map((c) => c.close);
-  const highs = candles.map((c) => c.high);
-  const lows = candles.map((c) => c.low);
-  const currentPrice = ind.close;
-
-  // ── Trend strength (0–100) ────────────────────────────────────
-  // Use EMA20 slope normalized by ATR. Steeper slope relative to noise
-  // = stronger trend.
   let trendStrength = 0;
   if (ind.atr !== null && ind.atr > 0 && closes.length >= 20) {
     const ema20Slice = closes.slice(-20);
     const emaSlope = linearSlope(ema20Slice);
-    // Normalize: how many ATRs the price has moved per period
-    const atr = ind.atr;
-    const normSlope = Math.abs(emaSlope) / (atr / currentPrice);
-    trendStrength = Math.min(100, normSlope * 50);
+    const atrNormalizedSlope = Math.abs(emaSlope) / ind.atr;
+    trendStrength = Math.min(100, atrNormalizedSlope * 100);
   } else if (ind.ema20 !== null && ind.ema50 !== null) {
     // Fallback: EMA distance ratio
     const distPct = Math.abs(ind.ema20 - ind.ema50) / ind.ema50 * 100;
     trendStrength = Math.min(50, distPct * 5);
   }
 
-  // ── Volatility ────────────────────────────────────────────────
   let volatility: "low" | "normal" | "high" = "normal";
   if (ind.bbUpper !== null && ind.bbLower !== null && ind.bbMiddle !== null && ind.bbMiddle > 0) {
     const bbWidth = (ind.bbUpper - ind.bbLower) / ind.bbMiddle;
@@ -73,12 +63,10 @@ export function classifyRegime(
     else if (bbRatio < 0.7) volatility = "low";
   }
 
-  // ── Overextension ─────────────────────────────────────────────
   const isOverextended =
     (ind.rsi !== null && (ind.rsi > 70 || ind.rsi < 30)) ||
     (ind.vwapDist !== null && Math.abs(ind.vwapDist) > 3);
 
-  // ── Regime decision ───────────────────────────────────────────
   let regime: MarketRegime;
   if (volatility === "high" && trendStrength > 40) {
     regime = "volatile";
@@ -101,11 +89,10 @@ export function classifyRegime(
     trendStrength,
     volatility,
     isOverextended,
-    description: descParts.join(" · "),
+    description: descParts.join(", "),
   };
 }
 
-/** Estimate the average BB width over the last ~50 periods */
 function estimateAvgBbWidth(candles: Candle[]): number {
   const window = Math.min(50, Math.floor(candles.length / 2));
   if (window < 20) return 0.1;

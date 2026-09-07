@@ -1,0 +1,38 @@
+name: Research backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: Comma-separated Binance spot symbols
+        required: true
+        default: BTCUSDT,ETHUSDT,SOLUSDT
+      days:
+        description: Calendar days to download
+        required: true
+        default: "180"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Run point-in-time backtest
+        env:
+          SYMBOLS: ${{ inputs.symbols }}
+          DAYS: ${{ inputs.days }}
+        run: npm run backtest -- --symbols "$SYMBOLS" --days "$DAYS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-artifacts
+          path: research/artifacts/
+          if-no-files-found: error
