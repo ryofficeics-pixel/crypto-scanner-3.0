@@ -232,7 +232,7 @@ export default function Home() {
     <main>
       <header className="app-header">
         <div>
-          <h1>Crypto Scanner <span>v5</span></h1>
+          <h1>Crypto Scanner <span>v3.1</span></h1>
           <p>Evidence-based Binance spot scanner</p>
         </div>
         <button className="scan-button" type="button" onClick={runScan} disabled={loading}>

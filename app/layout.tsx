@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Crypto Scanner v5",
+  title: "Crypto Scanner v3.1",
   description: "Evidence-based Binance multi-timeframe market scanner",
   manifest: "/manifest.json",
   appleWebApp: {
