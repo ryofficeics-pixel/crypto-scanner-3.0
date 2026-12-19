@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import { runScan, parseScanParams, type ScanResponseBody } from "@/lib/scan/run-scan";
+import { fetchJson, MarketDataError, newTelemetry, telemetryStore } from "@/lib/market/http";
+import { InstanceRateLimiter } from "@/lib/scan/rate-limit";
+import { mockMarket } from "../mock-market";
+
+const spot = { market: "spot" as const, limit: 25, futuresProvider: "auto" as const };
+
+describe("scan pipeline with mocked providers", () => {
+  it("returns a schema-2 spot response with bounded concurrency and request accounting", async () => {
+    const { fetcher, stats } = mockMarket({ delayMs: 2 });
+    const { status, body } = await runScan(spot, { fetcher });
+    const scan = body as ScanResponseBody;
+    expect(status).toBe(200);
+    expect(scan.schemaVersion).toBe(2);
+    expect(scan.results.length).toBeGreaterThan(0);
+    expect(scan.results.every((result) => result.marketType === "SPOT" && result.direction !== "SHORT")).toBe(true);
+    // stage-1 (5) + stage-2 (8) parallel requests, then 6 workers x 3 klines.
+    expect(stats.maxInFlight).toBeLessThanOrEqual(18);
+    expect(scan.requestStats.total).toBeLessThanOrEqual(scan.requestStats.budget);
+    expect(scan.sourceHealth.binanceFutures.errorCategory).toBe("geo_restricted");
+    expect(scan.sourceHealth.futures?.state).toBe("ok");
+  });
+
+  it("falls back to Gate perpetuals when Binance USD-M is geo-restricted, keeping identities separate", async () => {
+    const { fetcher } = mockMarket();
+    const { status, body } = await runScan({ ...spot, market: "combined", limit: 20 }, { fetcher });
+    const scan = body as ScanResponseBody;
+    expect(status).toBe(200);
+    expect(scan.futuresProvider).toBe("Gate USDT perpetual");
+    const perps = scan.results.filter((result) => result.marketType === "USDT_PERPETUAL");
+    expect(perps.length).toBeGreaterThan(0);
+    expect(perps.every((result) => result.instrument?.exchange === "GATE" && result.derivatives !== null)).toBe(true);
+    const keys = scan.results.map((result) => `${result.instrument?.exchange}:${result.marketType}:${result.symbol}`);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("fails closed with 502 when the required spot overview fails", async () => {
+    const { fetcher } = mockMarket({ fail: { "/api/v3/ticker/24hr": 503 } });
+    const { status, body } = await runScan(spot, { fetcher });
+    expect(status).toBe(502);
+    expect((body as { sourceHealth: { binanceSpot: { state: string } } }).sourceHealth.binanceSpot.state).toBe("failed");
+  });
+
+  it("fails closed for futures mode when every perpetual provider fails", async () => {
+    const { fetcher } = mockMarket({ fail: { "futures/usdt": 503 } });
+    const { status } = await runScan({ ...spot, market: "futures" }, { fetcher });
+    expect(status).toBe(502);
+  });
+
+  it("degrades visibly on partial optional outages without fabricating data", async () => {
+    const { fetcher } = mockMarket({ fail: { "spot/tickers": 503, "bapi/composite": 500 } });
+    const { status, body } = await runScan(spot, { fetcher });
+    const scan = body as ScanResponseBody;
+    expect(status).toBe(200);
+    expect(scan.sourceHealth.gateSpot.state).toBe("failed");
+    expect(scan.results.every((result) => result.gatePrice === null && result.priceValidationStatus !== "VALIDATED")).toBe(true);
+    expect(scan.results.every((result) => result.status !== "READY" && result.status !== "WAITING_ENTRY")).toBe(true);
+  });
+
+  it("reports malformed kline payloads as per-symbol failures", async () => {
+    const { fetcher } = mockMarket({ malformed: "symbol=C5XUSDT" });
+    const { body } = await runScan(spot, { fetcher });
+    const scan = body as ScanResponseBody;
+    expect(scan.failureDetails.some((item) => item.symbol === "C5XUSDT" && item.category === "malformed")).toBe(true);
+  });
+
+  it("stops at the request budget instead of hammering providers", async () => {
+    const { fetcher, stats } = mockMarket();
+    const { body } = await runScan(spot, { fetcher, budget: 30 });
+    expect(stats.requests).toBeLessThanOrEqual(31); // announcements bypass telemetry
+    expect((body as ScanResponseBody).failureDetails.some((item) => item.category === "budget_exceeded")).toBe(true);
+  });
+
+  it("handles concurrent scans with isolated telemetry (provider-mocked load test)", async () => {
+    const { fetcher, stats } = mockMarket({ delayMs: 1 });
+    const started = Date.now();
+    const scans = await Promise.all(Array.from({ length: 10 }, () => runScan(spot, { fetcher })));
+    const elapsed = Date.now() - started;
+    const totals = scans.map((scan) => (scan.body as ScanResponseBody).requestStats.total);
+    expect(new Set(totals).size).toBe(1);
+    expect(stats.requests).toBe(totals[0] * 10 + 10);
+    expect(elapsed).toBeLessThan(30_000);
+  });
+});
+
+describe("request parameters and rate limit", () => {
+  it("validates and caps query parameters", () => {
+    expect(parseScanParams(new URL("http://x/api/scan?market=futures&limit=500"))).toMatchObject({ ok: true, params: { market: "futures", limit: 35 } });
+    expect(parseScanParams(new URL("http://x/api/scan?market=margin")).ok).toBe(false);
+    expect(parseScanParams(new URL("http://x/api/scan?limit=abc")).ok).toBe(false);
+    expect(parseScanParams(new URL("http://x/api/scan?futuresProvider=evil")).ok).toBe(false);
+    expect(parseScanParams(new URL("http://x/api/scan"))).toMatchObject({ ok: true, params: { market: "spot", limit: 25 } });
+  });
+  it("limits requests per key per window", () => {
+    const limiter = new InstanceRateLimiter(2, 1_000);
+    expect(limiter.check("a", 0).allowed).toBe(true);
+    expect(limiter.check("a", 1).allowed).toBe(true);
+    expect(limiter.check("a", 2)).toMatchObject({ allowed: false, retryAfterSeconds: 1 });
+    expect(limiter.check("a", 1_001).allowed).toBe(true);
+  });
+});
+
+describe("http client", () => {
+  it("never retries geo restriction or IP bans", async () => {
+    for (const code of [451, 418]) {
+      let calls = 0;
+      const fetcher = async () => { calls++; return new Response("{}", { status: code }); };
+      await expect(fetchJson("https://x", { source: "T", retries: 3, fetcher })).rejects.toBeInstanceOf(MarketDataError);
+      expect(calls).toBe(1);
+    }
+  });
+  it("honours a short Retry-After on 429 and gives up on long ones", async () => {
+    let calls = 0;
+    const fetcher = async () => { calls++; return calls === 1 ? new Response("{}", { status: 429, headers: { "retry-after": "0" } }) : Response.json({ ok: true }); };
+    expect(await fetchJson("https://x", { source: "T", retries: 1, fetcher })).toEqual({ ok: true });
+    let longCalls = 0;
+    const slow = async () => { longCalls++; return new Response("{}", { status: 429, headers: { "retry-after": "60" } }); };
+    await expect(fetchJson("https://x", { source: "T", retries: 2, fetcher: slow })).rejects.toMatchObject({ category: "rate_limited" });
+    expect(longCalls).toBe(1);
+  });
+  it("categorizes timeouts", async () => {
+    const hang = (_: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    await expect(fetchJson("https://x", { source: "T", retries: 0, timeoutMs: 10, fetcher: hang })).rejects.toMatchObject({ category: "timeout" });
+  });
+  it("counts requests inside a telemetry scope", async () => {
+    const telemetry = newTelemetry(1);
+    await telemetryStore.run(telemetry, async () => {
+      await fetchJson("https://x", { source: "T", fetcher: async () => Response.json([]) });
+      await expect(fetchJson("https://x", { source: "T", fetcher: async () => Response.json([]) })).rejects.toMatchObject({ category: "budget_exceeded" });
+    });
+    expect(telemetry.requests).toBe(1);
+  });
+});

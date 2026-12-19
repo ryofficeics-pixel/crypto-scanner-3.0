@@ -16,7 +16,7 @@ export interface ListingAnnouncement {
 
 export interface AnnouncementResult {
   announcements: ListingAnnouncement[];
-  health: { state: "ok" | "degraded" | "failed"; detail?: string };
+  health: { state: "ok" | "degraded" | "failed"; detail?: string; critical?: boolean };
 }
 
 function extractSymbol(title: string): string | null {
@@ -28,12 +28,12 @@ function isGenuineSpotListingTitle(title: string): boolean {
   return /^Binance Will List\b/i.test(title.trim());
 }
 
-export async function getNewListingAnnouncementsWithHealth(): Promise<AnnouncementResult> {
+export async function getNewListingAnnouncementsWithHealth(fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = fetch): Promise<AnnouncementResult> {
   const url = `${ANNOUNCEMENTS_URL}?type=1&catalogId=${NEW_LISTING_CATALOG_ID}&pageNo=1&pageSize=30`;
 
   let json: unknown;
   try {
-    const res = await fetch(url, {
+    const res = await fetcher(url, {
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(5000) // don't let a slow/dead endpoint stall the caller
     });

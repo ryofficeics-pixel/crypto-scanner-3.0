@@ -1,8 +1,34 @@
-export type SourceState = "ok" | "degraded" | "failed";
+/**
+ * Source states. Lowercase values are kept for backwards compatibility with v5 clients.
+ * - ok: data loaded and validated
+ * - degraded: data loaded but some rows/batches were rejected or a non-critical part failed
+ * - failed: request failed or payload unusable
+ * - not_configured: source intentionally not requested for this scan mode
+ * - stale: data older than its freshness budget
+ */
+export type SourceState = "ok" | "degraded" | "failed" | "not_configured" | "stale";
+
+export type ErrorCategory =
+  | "timeout"
+  | "network"
+  | "rate_limited"
+  | "ip_banned"
+  | "geo_restricted"
+  | "http_4xx"
+  | "http_5xx"
+  | "malformed"
+  | "budget_exceeded"
+  | "validation";
 
 export interface SourceStatus {
   state: SourceState;
   detail?: string;
+  /** Whether a failure of this source blocks signals that depend on it. */
+  critical?: boolean;
+  latencyMs?: number;
+  errorCategory?: ErrorCategory;
+  /** ISO timestamp of the last successful load in this request. */
+  lastSuccess?: string;
 }
 
 export interface SourceHealth {
@@ -10,6 +36,42 @@ export interface SourceHealth {
   gateSpot: SourceStatus;
   binanceFutures: SourceStatus;
   announcements: SourceStatus;
+  /** Spot instrument metadata (status, tick size, lot size). Added in schema 2. */
+  spotInstruments?: SourceStatus;
+  /** Perpetual futures market data from the selected provider. Added in schema 2. */
+  futures?: SourceStatus;
+  /** Gate USDT perpetual provider status when it was attempted. Added in schema 2. */
+  gateFutures?: SourceStatus;
+}
+
+export type MarketType = "SPOT" | "USDT_PERPETUAL";
+export type Exchange = "BINANCE" | "GATE";
+
+/** Canonical instrument identity. Symbol alone is never a global identity. */
+export interface Instrument {
+  exchange: Exchange;
+  marketType: MarketType;
+  /** Normalized BASE+QUOTE symbol, e.g. BTCUSDT. */
+  symbol: string;
+  /** Provider-native symbol, e.g. BTC_USDT on Gate. */
+  nativeSymbol: string;
+  baseAsset: string;
+  quoteAsset: string;
+  settleAsset: string | null;
+  status: string;
+  contractType: string | null;
+  tickSize: number | null;
+  stepSize: number | null;
+  minQty: number | null;
+  minNotional: number | null;
+  /** Base units per contract for contract-denominated perpetuals. */
+  contractSize: number | null;
+  listingTime: number | null;
+  deliveryTime: number | null;
+}
+
+export function instrumentKey(instrument: Pick<Instrument, "exchange" | "marketType" | "symbol">): string {
+  return `${instrument.exchange}:${instrument.marketType}:${instrument.symbol}`;
 }
 
 export interface Candle {
@@ -20,6 +82,12 @@ export interface Candle {
   close: number;
   volume: number;
   closeTime: number;
+  /** Quote-asset volume when the provider supplies it. */
+  quoteVolume?: number;
+  /** Trade count when the provider supplies it. */
+  trades?: number;
+  /** Taker-buy base volume when the provider supplies it. */
+  takerBuyVolume?: number;
 }
 
 export type KlineInterval = "15m" | "1h" | "4h";
@@ -37,13 +105,15 @@ export interface ScanCandidate extends MarketTicker {
   discoveryScore: number;
 }
 
-export type PriceSource = "binance_ticker" | "completed_candle" | "none";
+export type PriceSource = "binance_ticker" | "completed_candle" | "futures_last" | "none";
 export type PriceValidationStatus =
   | "VALIDATED"
   | "BINANCE_ONLY"
   | "GATE_UNAVAILABLE"
   | "PRICE_MISMATCH"
-  | "NO_VALID_PRICE";
+  | "NO_VALID_PRICE"
+  /** Perpetual: last price could not be checked against mark price. */
+  | "MARK_UNAVAILABLE";
 
 export interface PriceValidation {
   price: number | null;

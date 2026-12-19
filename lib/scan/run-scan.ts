@@ -1,0 +1,330 @@
+import { getMarketOverview, getMultiTimeframeKlines, getSpotInstruments, KLINES_LIMIT } from "../market/binance";
+import { rankCandidates } from "../market/candidates";
+import { fetchGateTickers, validatePrice } from "../market/gate";
+import { errorCategory, errorMessage, MarketDataError, newTelemetry, telemetryStore, type Fetcher, type RequestTelemetry } from "../market/http";
+import { loadFuturesUniverse, type FuturesProviderPreference } from "../market/futures";
+import type { FuturesProvider, FuturesTicker } from "../market/futures/types";
+import type { Candle, ErrorCategory, Instrument, MarketOverview, MarketTicker, MarketType, PriceValidation, SourceHealth, SourceStatus } from "../market/types";
+import { computeMarketContext, scanPerpetual, scanSymbol, SIGNAL_VERSION, type MarketContext, type ScanResult } from "../scoring";
+import type { FundingRate } from "../futures";
+import { getNewListingAnnouncementsWithHealth, type ListingAnnouncement } from "../announcements";
+import { computeBreadth, type BreadthSnapshot } from "../analytics/breadth";
+import { buildDerivativesContext, validateFuturesPrice } from "../signals/derivatives";
+import { mapWithConcurrency } from "./concurrency";
+
+export const SCHEMA_VERSION = 2;
+export type ScanMarket = "spot" | "futures" | "combined";
+
+export interface ScanParams {
+  market: ScanMarket;
+  /** Deep-scan depth per market (20..35). */
+  limit: number;
+  futuresProvider: FuturesProviderPreference;
+}
+
+export interface FailureDetail {
+  symbol: string;
+  marketType: MarketType;
+  category: ErrorCategory;
+  message: string;
+}
+
+export interface ScanResponseBody {
+  schemaVersion: number;
+  signalVersion: string;
+  market: ScanMarket;
+  scannedAt: string;
+  durationMs: number;
+  candidateUniverseCount: number;
+  futuresUniverseCount: number;
+  deepScanCount: number;
+  successfulScanCount: number;
+  failedScanCount: number;
+  sourceHealth: SourceHealth;
+  futuresProvider: string | null;
+  announcements: ListingAnnouncement[];
+  breadth: BreadthSnapshot | null;
+  marketContext: { btc: MarketContext | null; eth: MarketContext | null };
+  symbolCount: number;
+  candidateCount: number;
+  failures: string[];
+  failureDetails: FailureDetail[];
+  funnel: { spot: FunnelStats | null; futures: FunnelStats | null };
+  requestStats: { total: number; retries: number; bySource: Record<string, number>; budget: number };
+  results: ScanResult[];
+}
+
+export interface FunnelStats {
+  eligible: number;
+  selected: number;
+  excludedByStatus: number;
+  scanned: number;
+  failed: number;
+  excludedExamples: Array<{ symbol: string; reason: string }>;
+}
+
+const CONCURRENCY = 6;
+const TIER_ORDER = { S: 0, A: 1, B: 2, NONE: 3 } as const;
+
+export function parseScanParams(url: URL): { ok: true; params: ScanParams } | { ok: false; error: string } {
+  const rawMarket = (url.searchParams.get("market") ?? "spot").toLowerCase();
+  if (rawMarket !== "spot" && rawMarket !== "futures" && rawMarket !== "combined") return { ok: false, error: "market must be spot, futures or combined" };
+  const rawLimit = url.searchParams.get("limit");
+  const limitNumber = rawLimit === null ? (rawMarket === "combined" ? 20 : 25) : Number(rawLimit);
+  if (!Number.isFinite(limitNumber)) return { ok: false, error: "limit must be a number" };
+  const provider = (url.searchParams.get("futuresProvider") ?? process.env.FUTURES_PROVIDER ?? "auto").toLowerCase();
+  if (provider !== "auto" && provider !== "binance" && provider !== "gate") return { ok: false, error: "futuresProvider must be auto, binance or gate" };
+  return { ok: true, params: { market: rawMarket, limit: Math.min(35, Math.max(20, Math.trunc(limitNumber))), futuresProvider: provider } };
+}
+
+/** Convert a perpetual ticker into the candidate-funnel shape. 1h change is not in the universe payload. */
+function futuresAsTicker(ticker: FuturesTicker): MarketTicker {
+  return { symbol: ticker.instrument.symbol, lastPrice: ticker.lastPrice, priceChangePercent: ticker.priceChangePercent24h, quoteVolume: ticker.quoteVolume24h, shortTermChangePercent: null };
+}
+
+/** Normalize a perpetual funding rate (fraction per interval) to the v5 percent-per-8h FundingRate shape. */
+export function toFundingSignal(symbol: string, rate: number | null, intervalHours: number | null): FundingRate | undefined {
+  if (rate === null || !intervalHours) return undefined;
+  const pct8h = rate * 100 * 8 / intervalHours;
+  const signal: FundingRate["signal"] = pct8h < -0.1 ? "extreme_short" : pct8h > 0.1 ? "extreme_long" : Math.abs(pct8h) > 0.05 ? "moderate" : "neutral";
+  return { symbol, fundingRate: pct8h, signal };
+}
+
+function unknownSpotInstrument(symbol: string): Instrument {
+  return {
+    exchange: "BINANCE", marketType: "SPOT", symbol, nativeSymbol: symbol, baseAsset: symbol.replace(/USDT$/, ""), quoteAsset: "USDT",
+    settleAsset: null, status: "UNKNOWN", contractType: null, tickSize: null, stepSize: null, minQty: null, minNotional: null,
+    contractSize: null, listingTime: null, deliveryTime: null,
+  };
+}
+
+function failure(symbol: string, marketType: MarketType, error: unknown): FailureDetail {
+  return { symbol, marketType, category: error instanceof MarketDataError ? error.category : "validation", message: errorMessage(error) };
+}
+
+interface ScanDeps {
+  fetcher?: Fetcher;
+  providers?: { binance: FuturesProvider; gate: FuturesProvider };
+  now?: () => number;
+  budget?: number;
+}
+
+export async function runScan(params: ScanParams, deps: ScanDeps = {}): Promise<{ status: number; body: ScanResponseBody | Record<string, unknown> }> {
+  const telemetry: RequestTelemetry = newTelemetry(deps.budget ?? 400);
+  return telemetryStore.run(telemetry, () => scanInner(params, deps, telemetry));
+}
+
+async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestTelemetry): Promise<{ status: number; body: ScanResponseBody | Record<string, unknown> }> {
+  const fetcher = deps.fetcher ?? fetch;
+  const now = deps.now ?? Date.now;
+  const startedAt = now();
+  const wantSpot = params.market !== "futures";
+  const wantFutures = params.market !== "spot";
+  const notConfigured: SourceStatus = { state: "not_configured", detail: "not requested in this market mode" };
+
+  // Stage 1: broad market data. Spot overview is critical for spot; futures universe is critical for futures.
+  const [overviewResult, futuresSelection, announcements] = await Promise.all([
+    getMarketOverview(fetcher).then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error })),
+    loadFuturesUniverse(params.futuresProvider, fetcher, deps.providers),
+    wantSpot ? getNewListingAnnouncementsWithHealth(fetcher) : Promise.resolve({ announcements: [], health: notConfigured as SourceStatus & { state: "ok" } }),
+  ]);
+  const overview: MarketOverview | null = overviewResult.ok ? overviewResult.value : null;
+  const futuresUniverse = futuresSelection.universe;
+  const provider = futuresSelection.provider;
+
+  const binanceFuturesHealth = futuresSelection.attempts.BINANCE ?? { state: "not_configured", detail: `provider preference ${params.futuresProvider}` };
+  const futuresHealth: SourceStatus = futuresUniverse
+    ? { ...futuresUniverse.health, detail: [futuresUniverse.health.detail, `provider ${provider?.label}`].filter(Boolean).join("; ") }
+    : { state: "failed", detail: "no perpetual provider available", critical: wantFutures };
+
+  if ((wantSpot && !overview && params.market === "spot") || (params.market === "futures" && !futuresUniverse) || (params.market === "combined" && !overview && !futuresUniverse)) {
+    const message = !overview && wantSpot ? errorMessage(overviewResult.ok ? null : overviewResult.error) : "Perpetual futures data unavailable";
+    return {
+      status: 502,
+      body: {
+        error: message,
+        schemaVersion: SCHEMA_VERSION,
+        market: params.market,
+        scannedAt: new Date(now()).toISOString(),
+        durationMs: now() - startedAt,
+        sourceHealth: {
+          binanceSpot: overview ? overview.health : { state: "failed", detail: overviewResult.ok ? undefined : errorMessage(overviewResult.error), errorCategory: overviewResult.ok ? undefined : errorCategory(overviewResult.error), critical: wantSpot },
+          gateSpot: { state: "failed", detail: "not reached" },
+          binanceFutures: binanceFuturesHealth,
+          announcements: { state: "failed", detail: "not reached" },
+          futures: futuresHealth,
+          gateFutures: futuresSelection.attempts.GATE ?? { state: "not_configured" },
+        },
+      },
+    };
+  }
+
+  const spotCandidates = wantSpot && overview ? rankCandidates(overview.tickers, { deepScanCount: params.limit }) : [];
+  const futuresCandidates = wantFutures && futuresUniverse ? rankCandidates(futuresUniverse.tickers.map(futuresAsTicker), { deepScanCount: params.limit, seed: `futures:${new Date(now()).toISOString().slice(0, 10)}` }) : [];
+  const futuresBySymbol = new Map(futuresUniverse?.tickers.map((ticker) => [ticker.instrument.symbol, ticker]) ?? []);
+  const spotBySymbol = new Map(overview?.tickers.map((ticker) => [ticker.symbol, ticker]) ?? []);
+
+  // Stage 2: metadata, cross-reference and market context.
+  const [gate, spotInstruments, btc, eth] = await Promise.all([
+    wantSpot ? fetchGateTickers(fetcher) : Promise.resolve({ prices: new Map<string, number>(), health: notConfigured }),
+    wantSpot ? getSpotInstruments(spotCandidates.map((candidate) => candidate.symbol), fetcher) : Promise.resolve({ instruments: new Map<string, Instrument>(), health: notConfigured }),
+    getMultiTimeframeKlines("BTCUSDT", fetcher).catch(() => null),
+    getMultiTimeframeKlines("ETHUSDT", fetcher).catch(() => null),
+  ]);
+  const contexts = btc ? { LONG: computeMarketContext(btc, "LONG"), SHORT: computeMarketContext(btc, "SHORT") } : { LONG: undefined, SHORT: undefined };
+  const ethContext = eth ? computeMarketContext(eth, "LONG") : null;
+  const benchmark = btc ? { symbol: "BTCUSDT", ...btc } : null;
+
+  const failures: FailureDetail[] = [];
+  const spotFunnel: FunnelStats | null = wantSpot ? { eligible: overview?.tickers.length ?? 0, selected: spotCandidates.length, excludedByStatus: 0, scanned: 0, failed: 0, excludedExamples: [] } : null;
+  const futuresFunnel: FunnelStats | null = wantFutures ? { eligible: futuresUniverse?.tickers.length ?? 0, selected: futuresCandidates.length, excludedByStatus: futuresUniverse?.excluded.length ?? 0, scanned: 0, failed: 0, excludedExamples: futuresUniverse?.excluded.slice(0, 10) ?? [] } : null;
+
+  const spotTargets = spotCandidates.filter((candidate) => {
+    const instrument = spotInstruments.instruments.get(candidate.symbol);
+    if (instrument && instrument.status !== "TRADING") {
+      spotFunnel!.excludedByStatus++;
+      spotFunnel!.excludedExamples.push({ symbol: candidate.symbol, reason: `status ${instrument.status}` });
+      return false;
+    }
+    return true;
+  });
+
+  // Breadth sample keyed by base symbol so combined mode does not double-count spot and perp of one asset.
+  const samples = new Map<string, { h1: Candle[]; h4: Candle[] }>();
+  type Job = { marketType: "SPOT"; candidate: (typeof spotCandidates)[number] } | { marketType: "USDT_PERPETUAL"; candidate: (typeof futuresCandidates)[number] };
+  const jobs: Job[] = [
+    ...spotTargets.map((candidate) => ({ marketType: "SPOT" as const, candidate })),
+    ...futuresCandidates.map((candidate) => ({ marketType: "USDT_PERPETUAL" as const, candidate })),
+  ];
+
+  const settled = await mapWithConcurrency(jobs, CONCURRENCY, async (job): Promise<ScanResult | null> => {
+    const { candidate } = job;
+    if (job.marketType === "SPOT") {
+      const candles = await getMultiTimeframeKlines(candidate.symbol, fetcher);
+      samples.set(candidate.symbol, { h1: candles.h1, h4: candles.h4 });
+      const priceValidation = validatePrice(candidate.lastPrice, gate.prices.get(candidate.symbol) ?? null, candles.h1);
+      if (priceValidation.priceValidationStatus === "PRICE_MISMATCH") throw new MarketDataError(`${candidate.symbol} failed cross-exchange price validation`, "validation", "validation");
+      if (priceValidation.priceValidationStatus === "NO_VALID_PRICE") throw new MarketDataError(`${candidate.symbol} has no trustworthy price`, "validation", "validation");
+      const perp = futuresBySymbol.get(candidate.symbol);
+      return scanSymbol(candidate.symbol, candles, {
+        priceChangePercent: candidate.priceChangePercent,
+        quoteVolume: candidate.quoteVolume,
+        livePrice: candidate.lastPrice,
+        candidateReasons: candidate.candidateReasons,
+        priceValidation,
+      }, {
+        // Cross-market context: perpetual funding for the same base asset, labelled in evidence detail.
+        funding: perp ? toFundingSignal(candidate.symbol, perp.fundingRate, perp.fundingIntervalHours) : undefined,
+        marketContext: contexts.LONG,
+        side: "LONG",
+        marketType: "SPOT",
+        instrument: spotInstruments.instruments.get(candidate.symbol) ?? unknownSpotInstrument(candidate.symbol),
+        benchmark,
+        now: now(),
+      });
+    }
+    const ticker = futuresBySymbol.get(candidate.symbol)!;
+    const [m15, h1, h4] = await Promise.all([
+      provider!.getKlines(ticker.instrument, "15m", KLINES_LIMIT, fetcher),
+      provider!.getKlines(ticker.instrument, "1h", KLINES_LIMIT, fetcher),
+      provider!.getKlines(ticker.instrument, "4h", KLINES_LIMIT, fetcher),
+    ]);
+    if (!samples.has(candidate.symbol)) samples.set(candidate.symbol, { h1, h4 });
+    const openInterest = await provider!.getOpenInterestHistory(ticker.instrument, 25, fetcher).catch(() => null);
+    const check = validateFuturesPrice(ticker);
+    if (!check.ok) throw new MarketDataError(`${candidate.symbol} perpetual last price diverges ${((check.divergence ?? 0) * 100).toFixed(2)}% from mark`, "validation", "validation");
+    const priceValidation: PriceValidation = {
+      price: ticker.lastPrice,
+      priceSource: "futures_last",
+      binancePrice: null,
+      gatePrice: null,
+      priceDiscrepancyPct: check.divergence,
+      priceValidated: check.status === "VALIDATED",
+      priceValidationStatus: check.status === "VALIDATED" ? "VALIDATED" : "MARK_UNAVAILABLE",
+    };
+    const priceChange24h = h1.length > 24 ? (h1.at(-1)!.close / h1.at(-25)!.close - 1) * 100 : null;
+    const derivatives = buildDerivativesContext(ticker, openInterest, spotBySymbol.get(candidate.symbol)?.lastPrice ?? null, priceChange24h);
+    const result = scanPerpetual(candidate.symbol, { m15, h1, h4 }, {
+      priceChangePercent: candidate.priceChangePercent,
+      quoteVolume: candidate.quoteVolume,
+      candidateReasons: candidate.candidateReasons,
+      priceValidation,
+    }, {
+      funding: toFundingSignal(candidate.symbol, ticker.fundingRate, ticker.fundingIntervalHours),
+      contexts,
+      instrument: ticker.instrument,
+      benchmark,
+      derivatives,
+      takerFeeRate: ticker.takerFeeRate,
+      spreadBook: { bid: ticker.bid, ask: ticker.ask },
+      fundingRate: ticker.fundingRate,
+      fundingIntervalHours: ticker.fundingIntervalHours,
+      now: now(),
+    });
+    if (result && derivatives.lastMarkDivergencePct !== null && Math.abs(derivatives.lastMarkDivergencePct) > 0.5) {
+      result.setup.warnings.push(`Last price differs ${derivatives.lastMarkDivergencePct.toFixed(2)}% from mark price`);
+    }
+    if (result && derivatives.spotPerpPremiumPct !== null && Math.abs(derivatives.spotPerpPremiumPct) > 3) {
+      result.setup.warnings.push(`Perpetual trades ${derivatives.spotPerpPremiumPct.toFixed(2)}% from Binance spot (unsynchronized snapshots)`);
+    }
+    return result;
+  });
+
+  const results: ScanResult[] = [];
+  settled.forEach((item, index) => {
+    const job = jobs[index];
+    const funnel = job.marketType === "SPOT" ? spotFunnel : futuresFunnel;
+    if (item.status === "fulfilled") {
+      if (item.value) { results.push(item.value); if (funnel) funnel.scanned++; }
+    } else {
+      failures.push(failure(job.candidate.symbol, job.marketType, item.reason));
+      if (funnel) funnel.failed++;
+    }
+  });
+  results.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || b.setup.qualityScore - a.setup.qualityScore || a.symbol.localeCompare(b.symbol) || (a.marketType ?? "").localeCompare(b.marketType ?? ""));
+
+  const breadthChanges = overview?.tickers.map((ticker) => ticker.priceChangePercent) ?? futuresUniverse?.tickers.map((ticker) => ticker.priceChangePercent24h) ?? [];
+  const breadth = breadthChanges.length || samples.size
+    ? computeBreadth(breadthChanges, [...samples.values()], btc && contexts.LONG ? { h1: btc.h1, trend4h: contexts.LONG.btcTrend4h, volatility: contexts.LONG.btcVolatility } : null)
+    : null;
+
+  const sourceHealth: SourceHealth = {
+    binanceSpot: overview
+      ? (btc ? { ...overview.health, critical: wantSpot } : { state: "degraded", detail: "BTC market context was unavailable", critical: wantSpot })
+      : { state: "failed", detail: overviewResult.ok ? undefined : errorMessage(overviewResult.error), errorCategory: overviewResult.ok ? undefined : errorCategory(overviewResult.error), critical: wantSpot },
+    gateSpot: gate.health,
+    binanceFutures: binanceFuturesHealth,
+    announcements: announcements.health,
+    spotInstruments: spotInstruments.health,
+    futures: futuresHealth,
+    gateFutures: futuresSelection.attempts.GATE ?? { state: "not_configured", detail: futuresSelection.provider?.exchange === "BINANCE" ? "not needed: Binance USD-M available" : undefined },
+  };
+
+  return {
+    status: 200,
+    body: {
+      schemaVersion: SCHEMA_VERSION,
+      signalVersion: SIGNAL_VERSION,
+      market: params.market,
+      scannedAt: new Date(now()).toISOString(),
+      durationMs: now() - startedAt,
+      candidateUniverseCount: overview?.tickers.length ?? 0,
+      futuresUniverseCount: futuresUniverse?.tickers.length ?? 0,
+      deepScanCount: jobs.length,
+      successfulScanCount: results.length,
+      failedScanCount: failures.length,
+      sourceHealth,
+      futuresProvider: provider?.label ?? null,
+      announcements: announcements.announcements,
+      breadth,
+      marketContext: { btc: contexts.LONG ?? null, eth: ethContext },
+      symbolCount: results.length,
+      candidateCount: jobs.length,
+      failures: failures.map((item) => `${item.marketType === "SPOT" ? "Spot" : "Perp"} ${item.symbol}: ${item.message}`),
+      failureDetails: failures,
+      funnel: { spot: spotFunnel, futures: futuresFunnel },
+      requestStats: { total: telemetry.requests, retries: telemetry.retries, bySource: telemetry.bySource, budget: telemetry.budget },
+      results,
+    },
+  };
+}

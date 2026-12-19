@@ -6,11 +6,24 @@ import { findFairValueGaps, findLiquidityZones, findOrderBlocks, type LiquidityZ
 import { detectPattern, type PatternResult } from "./patterns";
 import type { FundingRate } from "./futures";
 import { classifyRegime, type RegimeSnapshot } from "./regime";
-import type { PriceSource, PriceValidation, PriceValidationStatus } from "./market/types";
+import type { Instrument, MarketType, PriceSource, PriceValidation, PriceValidationStatus } from "./market/types";
+import { volatilityProfile, type VolatilityProfile } from "./analytics/volatility";
+import { relativeStrength, type RelativeStrength } from "./analytics/relative-strength";
+import { buildCostModel, netRiskReward, type CostModel } from "./signals/costs";
+import type { DerivativesContext } from "./signals/derivatives";
 
-export const SIGNAL_VERSION = "v5.0.0";
+/**
+ * v6.0.0: adds SHORT analysis for perpetuals (reciprocal-price mirror), VOLATILITY_EXPANSION (experimental,
+ * tier capped at B), evidence detail/coverage, cost model and net R:R, plan validation, and a below-neutral
+ * value for missing BTC context. LONG evidence formulas, weights and tier thresholds are unchanged from v5.0.0.
+ */
+export const SIGNAL_VERSION = "v6.0.0";
 export type Tier = "S" | "A" | "B" | "NONE";
-export type SetupType = "TREND_PULLBACK" | "BREAKOUT_CONTINUATION" | "LIQUIDITY_SWEEP_REVERSAL" | "MEAN_REVERSION" | "EARLY_MOMENTUM" | "NEW_LISTING" | "NO_VALID_SETUP";
+export type SetupType = "TREND_PULLBACK" | "BREAKOUT_CONTINUATION" | "LIQUIDITY_SWEEP_REVERSAL" | "MEAN_REVERSION" | "EARLY_MOMENTUM" | "VOLATILITY_EXPANSION" | "NEW_LISTING" | "NO_VALID_SETUP";
+export type SignalDirection = "LONG" | "SHORT" | "NEUTRAL";
+export type AnalysisSide = "LONG" | "SHORT";
+export type LifecycleState = "CANDIDATE" | "WATCH" | "WAITING_ENTRY" | "TRIGGERED" | "INVALIDATED";
+export type EvidenceStatus = "OK" | "PARTIAL" | "MISSING";
 export type SetupStatus = "READY" | "WAITING_ENTRY" | "WATCH" | "INVALID" | "DEGRADED_DATA";
 export type EntryType = "MARKET" | "LIMIT" | "WAIT_FOR_CONFIRMATION";
 export type RiskMode = "RISK_ON" | "NEUTRAL" | "RISK_OFF";
@@ -31,15 +44,40 @@ export interface MarketContext {
   btcTrend4h: "up" | "down" | "range";
   btcVolatility: "low" | "normal" | "high";
   reason: string;
+  /** False when BTC data was unavailable. Missing context scores below neutral. Absent = available (v5). */
+  available?: boolean;
+  /** Direction this context was evaluated for. RISK_ON for SHORT means BTC conditions favour shorts. */
+  side?: AnalysisSide;
+}
+
+export interface EvidenceDetail {
+  family: keyof EvidenceFamilies;
+  /** Normalized 0..1 family value in the analysed direction. */
+  score: number;
+  /** Setup-specific weight (0 when the setup has no weights). */
+  weight: number;
+  /** score * weight * 100, before regime/context adjustments. */
+  contribution: number;
+  status: EvidenceStatus;
+  note: string;
+  /** Correlated indicators grouped into this family. */
+  group: string;
 }
 
 export interface SetupQuality {
   type: SetupType;
-  direction: "LONG" | "NONE";
+  direction: "LONG" | "SHORT" | "NONE";
   qualityScore: number;
   evidenceFamilies: EvidenceFamilies;
   blockers: string[];
   warnings: string[];
+  /** Added in v6. */
+  evidenceDetail?: EvidenceDetail[];
+  /** Core families with non-missing evidence / 5. */
+  evidenceCoverage?: number;
+  /** True for experimental setup families whose tier is capped until research validates them. */
+  experimental?: boolean;
+  scoreExplanation?: string;
 }
 
 export interface SignalFlag {
@@ -90,6 +128,24 @@ export interface ScanResult {
   tickerLastPrice: number | null;
   candlePolicy: "completed_only";
   pattern: PatternResult;
+  // ---- schema 2 (v6) additions ----
+  signalVersion?: string;
+  signalId?: string;
+  /** Close time of the last completed 1h candle used for the decision (epoch ms). */
+  signalTime?: number;
+  marketType?: MarketType;
+  instrument?: Instrument | null;
+  direction?: SignalDirection;
+  lifecycle?: LifecycleState;
+  stopBasis?: "STRUCTURE" | "ATR_FALLBACK";
+  targetBasis?: "LIQUIDITY_OR_STRUCTURE" | "ATR_FALLBACK";
+  costs?: CostModel;
+  netRiskRewardT1?: number;
+  volatility?: VolatilityProfile;
+  relativeStrength?: RelativeStrength;
+  derivatives?: DerivativesContext | null;
+  /** The opposite-direction analysis summary for perpetuals (no plan). */
+  alternative?: { direction: AnalysisSide; setup: SetupType; qualityScore: number; tier: Tier } | null;
 }
 
 interface ScanMeta {
@@ -100,9 +156,25 @@ interface ScanMeta {
   priceValidation?: PriceValidation;
 }
 
-interface ScanOptions {
+export interface ScanOptions {
   funding?: FundingRate;
   marketContext?: MarketContext;
+  /** Analysed direction. SHORT is only valid for USDT_PERPETUAL. Default LONG. */
+  side?: AnalysisSide;
+  marketType?: MarketType;
+  instrument?: Instrument | null;
+  /** BTC candles for relative strength (original orientation). */
+  benchmark?: { symbol: string; m15: Candle[]; h1: Candle[]; h4: Candle[] } | null;
+  derivatives?: DerivativesContext | null;
+  /** Cost inputs for perpetuals. */
+  takerFeeRate?: number | null;
+  spreadBook?: { bid: number | null; ask: number | null };
+  fundingRate?: number | null;
+  fundingIntervalHours?: number | null;
+  /** Reference time for listing age; defaults to Date.now(). Research passes the decision time. */
+  now?: number;
+  /** Research-only ablation: families whose weight is removed and remaining weights renormalized. */
+  ablate?: Array<keyof EvidenceFamilies>;
 }
 
 const NEUTRAL_CONTEXT: MarketContext = {
@@ -111,7 +183,49 @@ const NEUTRAL_CONTEXT: MarketContext = {
   btcTrend4h: "range",
   btcVolatility: "normal",
   reason: "BTC context unavailable",
+  available: false,
 };
+
+/** Reciprocal-price transform: an exact mirror in log-price, so long-side logic analyses the short side. */
+export function invertCandles(candles: Candle[]): Candle[] {
+  return candles.map((candle) => ({
+    ...candle,
+    open: 1 / candle.open,
+    high: 1 / candle.low,
+    low: 1 / candle.high,
+    close: 1 / candle.close,
+  }));
+}
+
+function invertPrice(value: number | null): number | null {
+  return value !== null && value > 0 ? 1 / value : null;
+}
+
+function invertFunding(funding: FundingRate | undefined): FundingRate | undefined {
+  if (!funding) return undefined;
+  const signal: FundingRate["signal"] = funding.signal === "extreme_short" ? "extreme_long" : funding.signal === "extreme_long" ? "extreme_short" : funding.signal;
+  return { ...funding, fundingRate: -funding.fundingRate, signal };
+}
+
+const MIRROR_PATTERN: Record<PatternResult["type"], PatternResult["type"]> = {
+  double_bottom: "double_top",
+  double_top: "double_bottom",
+  head_and_shoulders: "inverse_head_and_shoulders",
+  inverse_head_and_shoulders: "head_and_shoulders",
+  ascending_wedge: "descending_wedge",
+  descending_wedge: "ascending_wedge",
+  triangle_compression: "triangle_compression",
+  none: "none",
+};
+const BEARISH_PATTERNS = new Set<PatternResult["type"]>(["double_top", "head_and_shoulders", "ascending_wedge"]);
+
+function mirrorEvent(event: string): string {
+  return event.includes("BULLISH") ? event.replace("BULLISH", "BEARISH") : event.replace("BEARISH", "BULLISH");
+}
+
+function mirrorTrend(trend: "up" | "down" | "range"): "up" | "down" | "range" {
+  return trend === "up" ? "down" : trend === "down" ? "up" : "range";
+}
 
 function clamp(value: number, min = 0, max = 1): number {
   if (!Number.isFinite(value)) return min;
@@ -123,8 +237,7 @@ function average(values: Array<number | null>): number {
   return finite.length === 0 ? 0 : finite.reduce((sum, value) => sum + value, 0) / finite.length;
 }
 
-function estimateListingAgeHours(m15: Candle[], h1: Candle[], h4: Candle[]): number | null {
-  const now = Date.now();
+function estimateListingAgeHours(m15: Candle[], h1: Candle[], h4: Candle[], now = Date.now()): number | null {
   const first = m15.length < KLINES_LIMIT ? m15.at(0) : h1.length < KLINES_LIMIT ? h1.at(0) : h4.length < KLINES_LIMIT ? h4.at(0) : null;
   return first ? Math.max(0, (now - first.openTime) / 3_600_000) : null;
 }
@@ -148,8 +261,17 @@ function indicatorDirection(indicator: IndicatorSnapshot): "up" | "down" | "rang
   return "range";
 }
 
-export function computeMarketContext(candles: { h1: Candle[]; h4: Candle[] }): MarketContext {
-  if (candles.h1.length < 20 || candles.h4.length < 20) return NEUTRAL_CONTEXT;
+/**
+ * BTC context for a given side. For SHORT the BTC candles are mirrored so RISK_ON means conditions favour shorts.
+ */
+export function computeMarketContext(candles: { h1: Candle[]; h4: Candle[] }, side: AnalysisSide = "LONG"): MarketContext {
+  if (candles.h1.length < 20 || candles.h4.length < 20) return { ...NEUTRAL_CONTEXT, side };
+  if (side === "SHORT") {
+    const mirrored = computeMarketContext({ h1: invertCandles(candles.h1), h4: invertCandles(candles.h4) }, "LONG");
+    const trend1h = mirrorTrend(mirrored.btcTrend1h);
+    const trend4h = mirrorTrend(mirrored.btcTrend4h);
+    return { ...mirrored, btcTrend1h: trend1h, btcTrend4h: trend4h, side: "SHORT", reason: `BTC 1h ${trend1h}, 4h ${trend4h}, ${mirrored.btcVolatility} volatility (evaluated for shorts)` };
+  }
   const ind1h = computeIndicators(candles.h1);
   const ind4h = computeIndicators(candles.h4);
   const regime = classifyRegime(candles.h1, ind1h);
@@ -168,6 +290,8 @@ export function computeMarketContext(candles: { h1: Candle[]; h4: Candle[] }): M
     btcTrend4h,
     btcVolatility: regime.volatility,
     reason: `BTC 1h ${btcTrend1h}, 4h ${btcTrend4h}, ${regime.volatility} volatility`,
+    available: true,
+    side: "LONG",
   };
 }
 
@@ -220,8 +344,36 @@ function evidenceScores(
   const derivatives = funding?.signal === "extreme_short"
     ? (sellSweep || bullishStructure ? 0.75 : 0.25)
     : funding?.signal === "extreme_long" ? 0.15 : funding ? 0.5 : 0.4;
-  const marketContext = context.riskMode === "RISK_ON" ? 0.8 : context.riskMode === "RISK_OFF" ? 0.2 : 0.55;
+  const marketContext = context.available === false ? 0.4 : context.riskMode === "RISK_ON" ? 0.8 : context.riskMode === "RISK_OFF" ? 0.2 : 0.55;
   return { structure: structureScore, trend, momentum, participation, meanReversion, derivatives, marketContext };
+}
+
+function evidenceStatus(
+  ind15: IndicatorSnapshot,
+  ind1h: IndicatorSnapshot,
+  ind4h: IndicatorSnapshot,
+  funding: FundingRate | undefined,
+  context: MarketContext
+): Record<keyof EvidenceFamilies, { status: EvidenceStatus; note: string; group: string }> {
+  const momentumInputs = [ind1h.rsi, ind1h.stochRsiK, ind1h.macdHist, ind4h.rsi, ind4h.stochRsiK, ind4h.macdHist];
+  const momentumDefined = momentumInputs.filter((value) => value !== null).length;
+  const trendDefined = [ind1h.ema20, ind1h.ema50, ind4h.ema20, ind4h.ema50].filter((value) => value !== null).length;
+  const meanDefined = [ind1h.rsi, ind1h.bbLower, ind1h.vwapDist].filter((value) => value !== null).length;
+  const volumeDefined = ind15.volumeAvg20 !== null && ind15.volumeAvg20 > 0;
+  const status = (defined: number, total: number): EvidenceStatus => defined === 0 ? "MISSING" : defined < total ? "PARTIAL" : "OK";
+  return {
+    structure: { status: "OK", note: "Confirmed 4h pivots, BOS/CHoCH, sweeps/reclaims, confirmed patterns", group: "structure" },
+    trend: { status: status(trendDefined, 4), note: trendDefined < 4 ? "Some EMA inputs lack warmup history; missing inputs are excluded, not defaulted" : "1h/4h EMA20 vs EMA50 and 4h structure trend", group: "EMA alignment" },
+    momentum: { status: status(momentumDefined, 6), note: "RSI, Stoch RSI, MACD histogram and Heikin-Ashi grouped as one correlated family", group: "oscillators" },
+    participation: { status: volumeDefined ? "OK" : "PARTIAL", note: volumeDefined ? "15m relative volume and 1h OBV divergence" : "Relative volume unavailable; OBV-only", group: "volume" },
+    meanReversion: { status: status(meanDefined, 3), note: "1h RSI extremes, Bollinger position, rolling VWAP distance", group: "stretch" },
+    derivatives: funding
+      ? { status: "OK", note: "Funding rate context only; cannot create a setup", group: "derivatives" }
+      : { status: "MISSING", note: "Funding unavailable; family scored 0.40 (below neutral)", group: "derivatives" },
+    marketContext: context.available === false
+      ? { status: "MISSING", note: "BTC context unavailable; family scored 0.40 (below neutral)", group: "market" }
+      : { status: "OK", note: context.reason, group: "market" },
+  };
 }
 
 function classifySetup(
@@ -230,7 +382,8 @@ function classifySetup(
   structure: StructureSnapshot,
   zones: LiquidityZone[],
   isNewListing: boolean,
-  historyReady: boolean
+  historyReady: boolean,
+  volatility?: VolatilityProfile
 ): SetupType {
   const sweptAndReclaimed = zones.some((zone) => zone.type === "sell_side" && zone.swept && zone.reclaimed);
   if (isNewListing && !historyReady) return "NEW_LISTING";
@@ -239,6 +392,7 @@ function classifySetup(
   if (regime.regime === "trending" && evidence.trend >= 0.62 && evidence.structure >= 0.45 && evidence.momentum >= 0.45) return "TREND_PULLBACK";
   if ((regime.regime === "ranging" || regime.regime === "mean_reverting") && evidence.meanReversion >= 0.65 && evidence.momentum >= 0.5 && evidence.structure >= 0.35) return "MEAN_REVERSION";
   if (evidence.momentum >= 0.72 && evidence.participation >= 0.65 && evidence.trend >= 0.5) return "EARLY_MOMENTUM";
+  if (volatility?.compressed && volatility.bullishExpansion && evidence.participation >= 0.5 && evidence.trend >= 0.45) return "VOLATILITY_EXPANSION";
   return "NO_VALID_SETUP";
 }
 
@@ -248,12 +402,26 @@ const WEIGHTS: Record<Exclude<SetupType, "NO_VALID_SETUP" | "NEW_LISTING">, Evid
   LIQUIDITY_SWEEP_REVERSAL: { structure: 0.32, trend: 0.08, momentum: 0.2, participation: 0.16, meanReversion: 0.1, derivatives: 0.04, marketContext: 0.1 },
   MEAN_REVERSION: { structure: 0.2, trend: 0.08, momentum: 0.2, participation: 0.12, meanReversion: 0.26, derivatives: 0.04, marketContext: 0.1 },
   EARLY_MOMENTUM: { structure: 0.14, trend: 0.18, momentum: 0.25, participation: 0.23, meanReversion: 0.02, derivatives: 0.04, marketContext: 0.14 },
+  // Experimental (v6): unvalidated weights mirror BREAKOUT_CONTINUATION; tier is capped at B.
+  VOLATILITY_EXPANSION: { structure: 0.27, trend: 0.2, momentum: 0.15, participation: 0.2, meanReversion: 0.02, derivatives: 0.04, marketContext: 0.12 },
 };
+const EXPERIMENTAL_SETUPS = new Set<SetupType>(["VOLATILITY_EXPANSION"]);
 
-function qualityScore(type: SetupType, evidence: EvidenceFamilies, regime: RegimeSnapshot, context: MarketContext): number {
+function effectiveWeights(type: SetupType, ablate: Array<keyof EvidenceFamilies> = []): EvidenceFamilies | null {
+  if (type === "NO_VALID_SETUP" || type === "NEW_LISTING") return null;
+  const weights = { ...WEIGHTS[type] };
+  if (ablate.length === 0) return weights;
+  for (const family of ablate) weights[family] = 0;
+  const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
+  if (total <= 0) return weights;
+  for (const family of Object.keys(weights) as Array<keyof EvidenceFamilies>) weights[family] /= total;
+  return weights;
+}
+
+function qualityScore(type: SetupType, evidence: EvidenceFamilies, regime: RegimeSnapshot, context: MarketContext, ablate: Array<keyof EvidenceFamilies> = []): number {
   if (type === "NO_VALID_SETUP") return Math.min(49, Math.round(average(Object.values(evidence)) * 100));
   if (type === "NEW_LISTING") return 45;
-  const weights = WEIGHTS[type];
+  const weights = effectiveWeights(type, ablate)!;
   let score = (Object.keys(evidence) as Array<keyof EvidenceFamilies>).reduce((sum, family) => sum + evidence[family] * weights[family], 0) * 100;
   if (regime.regime === "volatile") score -= 8;
   if (regime.regime === "calm" && type === "EARLY_MOMENTUM") score -= 8;
@@ -272,8 +440,9 @@ function buildTradePlan(
   const confirmedLows = pivots.filter((pivot) => pivot.type === "low" && pivot.price < price).sort((a, b) => b.index - a.index);
   const sweptSell = zones.filter((zone) => zone.type === "sell_side" && zone.swept && zone.reclaimed).sort((a, b) => b.lastIndex - a.lastIndex)[0];
   const structuralLow = sweptSell?.sweptIndex !== undefined ? candles[sweptSell.sweptIndex]?.low : confirmedLows[0]?.price;
+  let stopBasis: "STRUCTURE" | "ATR_FALLBACK" = structuralLow && structuralLow < price ? "STRUCTURE" : "ATR_FALLBACK";
   let stopLoss = structuralLow && structuralLow < price ? structuralLow - atr * 0.2 : price - atr * 1.5;
-  if (stopLoss <= 0 || price - stopLoss > atr * 5) stopLoss = Math.max(price - atr * 1.5, price * 0.5);
+  if (stopLoss <= 0 || price - stopLoss > atr * 5) { stopLoss = Math.max(price - atr * 1.5, price * 0.5); stopBasis = "ATR_FALLBACK"; }
 
   let entry = price;
   let entryType: EntryType = "WAIT_FOR_CONFIRMATION";
@@ -292,6 +461,8 @@ function buildTradePlan(
   const takeProfit2 = targets.find((target) => target > takeProfit1) ?? entry + atr * 4;
   const risk = entry - stopLoss;
   return {
+    stopBasis,
+    targetBasis: targets[0] !== undefined ? "LIQUIDITY_OR_STRUCTURE" as const : "ATR_FALLBACK" as const,
     entryType,
     entryTriggered: entryType === "MARKET",
     entry,
@@ -319,18 +490,47 @@ function priceFromMeta(meta: ScanMeta, h1: Candle[]): PriceValidation {
   };
 }
 
+function stableId(value: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) { hash ^= value.charCodeAt(i); hash = Math.imul(hash, 16777619); }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function validPlanLevels(side: AnalysisSide, entry: number, stop: number, target: number): boolean {
+  if (![entry, stop, target].every((value) => Number.isFinite(value) && value > 0)) return false;
+  return side === "LONG" ? stop < entry && target > entry : stop > entry && target < entry;
+}
+
+/**
+ * Analyse one instrument in one direction from completed candles.
+ *
+ * SHORT analysis runs the unchanged long-side logic on reciprocal-price candles (1/p), which mirrors
+ * structure, pivots, sweeps and EMA ordering exactly in log-price. Plans are mapped back to real prices and
+ * reward/risk is recomputed in real prices before the 1.5R gate. Oscillators computed on price differences
+ * (RSI, MACD) are approximately, not exactly, mirrored. Spot SHORT is rejected.
+ */
 export function scanSymbol(
   symbol: string,
   candles: { m15: Candle[]; h1: Candle[]; h4: Candle[] },
   meta: ScanMeta,
   options: ScanOptions = {}
 ): ScanResult | null {
-  const { m15, h1, h4 } = candles;
-  if (m15.length < 2 || h1.length < 2 || h4.length < 2) return null;
-  const validation = priceFromMeta(meta, h1);
+  const side: AnalysisSide = options.side ?? "LONG";
+  const marketType: MarketType = options.marketType ?? "SPOT";
+  if (side === "SHORT" && marketType === "SPOT") throw new Error("Spot SHORT plans are not supported");
+  const original = candles;
+  if (original.m15.length < 2 || original.h1.length < 2 || original.h4.length < 2) return null;
+  const validation = priceFromMeta(meta, original.h1);
   if (validation.price === null || validation.price <= 0 || validation.priceValidationStatus === "NO_VALID_PRICE" || validation.priceValidationStatus === "PRICE_MISMATCH") return null;
-  const price = validation.price;
-  const context = options.marketContext ?? NEUTRAL_CONTEXT;
+  const realPrice = validation.price;
+  const short = side === "SHORT";
+  const view = short
+    ? { m15: invertCandles(original.m15), h1: invertCandles(original.h1), h4: invertCandles(original.h4) }
+    : original;
+  const { m15, h1, h4 } = view;
+  const price = short ? 1 / realPrice : realPrice;
+  const funding = short ? invertFunding(options.funding) : options.funding;
+  const context = options.marketContext ?? { ...NEUTRAL_CONTEXT, side };
 
   const ind15 = computeIndicators(m15);
   const ind1h = computeIndicators(h1);
@@ -343,34 +543,74 @@ export function scanSymbol(
   const pattern4h = detectPattern(pivots4h, h4, { recentVolumes: h4.slice(-20).map((candle) => candle.volume), volumeAvg20: ind4h.volumeAvg20 ?? 0 });
   const pattern1h = detectPattern(pivots1h, h1, { recentVolumes: h1.slice(-20).map((candle) => candle.volume), volumeAvg20: ind1h.volumeAvg20 ?? 0 });
   const pattern = pattern4h.type !== "none" ? pattern4h : pattern1h;
+  const volatility = volatilityProfile(m15, h1, meta.quoteVolume, options.spreadBook);
 
-  const listingAgeHours = estimateListingAgeHours(m15, h1, h4);
+  const listingAgeHours = estimateListingAgeHours(original.m15, original.h1, original.h4, options.now);
   const isNewListing = listingAgeHours !== null && listingAgeHours <= 48;
-  const listingCandles = m15.length < KLINES_LIMIT ? m15 : h1.length < KLINES_LIMIT ? h1 : h4;
+  const listingCandles = original.m15.length < KLINES_LIMIT ? original.m15 : original.h1.length < KLINES_LIMIT ? original.h1 : original.h4;
   const exit = detectExitLiquidity(isNewListing, listingCandles);
-  const evidence = evidenceScores(ind15, ind1h, ind4h, structure, zones, pattern, options.funding, context);
+  const evidence = evidenceScores(ind15, ind1h, ind4h, structure, zones, pattern, funding, context);
+  const statuses = evidenceStatus(ind15, ind1h, ind4h, funding, context);
   const historyReady = m15.length >= 50 && h1.length >= 50 && h4.length >= 50;
-  let type = classifySetup(evidence, regime, structure, zones, isNewListing, historyReady);
+  let type = classifySetup(evidence, regime, structure, zones, isNewListing, historyReady, volatility);
   const blockers: string[] = [];
   const warnings: string[] = [];
-  if (exit.possibleExitLiquidity) { blockers.push("Fresh listing has already retraced sharply from its observed high"); type = "NO_VALID_SETUP"; }
-  if (structure.trend === "down" && structure.event !== "CHOCH_BULLISH") blockers.push("Confirmed 4h structure is bearish");
-  if (pattern.status === "CONFIRMED" && pattern.bearish) blockers.push(`Confirmed bearish pattern: ${pattern.type.replaceAll("_", " ")}`);
-  if (validation.priceValidationStatus === "GATE_UNAVAILABLE" || validation.priceValidationStatus === "BINANCE_ONLY") warnings.push("Cross-exchange price validation is unavailable");
-  if (context.riskMode === "RISK_OFF" && symbol !== "BTCUSDT") warnings.push("BTC context is risk-off for altcoin longs");
-  if (options.funding?.signal === "extreme_short" && evidence.structure < 0.65) warnings.push("Negative funding is unconfirmed by bullish structure");
+  const against = short ? "bullish" : "bearish";
+  const sideLabel = short ? "shorts" : "longs";
+  if (!short && exit.possibleExitLiquidity) { blockers.push("Fresh listing has already retraced sharply from its observed high"); type = "NO_VALID_SETUP"; }
+  if (structure.trend === "down" && structure.event !== "CHOCH_BULLISH") blockers.push(`Confirmed 4h structure is ${against}`);
+  if (pattern.status === "CONFIRMED" && pattern.bearish) blockers.push(`Confirmed ${against} pattern: ${(short ? MIRROR_PATTERN[pattern.type] : pattern.type).replaceAll("_", " ")}`);
+  const coreFamilies: Array<keyof EvidenceFamilies> = ["structure", "trend", "momentum", "participation", "meanReversion"];
+  const coreMissing = coreFamilies.filter((family) => statuses[family].status === "MISSING");
+  if (coreMissing.length >= 2) blockers.push(`Insufficient evidence coverage: ${coreMissing.join(", ")} missing`);
+  if (marketType === "SPOT" && (validation.priceValidationStatus === "GATE_UNAVAILABLE" || validation.priceValidationStatus === "BINANCE_ONLY")) warnings.push("Cross-exchange price validation is unavailable");
+  if (context.riskMode === "RISK_OFF" && symbol !== "BTCUSDT") warnings.push(`BTC context is risk-off for altcoin ${sideLabel}`);
+  if (context.available === false) warnings.push("BTC market context unavailable; context family scored below neutral");
+  if (funding?.signal === "extreme_short" && evidence.structure < 0.65) warnings.push(`${short ? "Positive" : "Negative"} funding is unconfirmed by ${short ? "bearish" : "bullish"} structure`);
+  if (volatility.wickAnomaly) warnings.push("Last 1h candle has an abnormal wick (>3x ATR)");
+  if (volatility.abnormalVolume) warnings.push("Abnormal 15m volume spike (>=5x baseline)");
+  if (volatility.liquidityTier === "THIN") warnings.push("24h quote volume below $1M: executable liquidity is likely poor");
 
-  let score = qualityScore(type, evidence, regime, context);
+  let score = qualityScore(type, evidence, regime, context, options.ablate);
   if (blockers.length > 0) score = Math.min(score, 49);
   const atr = ind1h.atr && ind1h.atr > 0 ? ind1h.atr : price * 0.02;
-  const plan = buildTradePlan(type, price, atr, pivots4h, zones, h4);
-  if (type !== "NO_VALID_SETUP" && type !== "NEW_LISTING" && plan.riskRewardT1 < 1.5) {
+  const viewPlan = buildTradePlan(type, price, atr, pivots4h, zones, h4);
+  const mapBack = (value: number) => (short ? 1 / value : value);
+  const entry = mapBack(viewPlan.entry);
+  const stopLoss = mapBack(viewPlan.stopLoss);
+  const takeProfit1 = mapBack(viewPlan.takeProfit1);
+  const takeProfit2 = mapBack(viewPlan.takeProfit2);
+  const risk = Math.abs(entry - stopLoss);
+  const riskRewardT1 = risk > 0 ? Math.abs(takeProfit1 - entry) / risk : 0;
+  const riskRewardT2 = risk > 0 ? Math.abs(takeProfit2 - entry) / risk : 0;
+  const plan = { ...viewPlan, entry, stopLoss, takeProfit1, takeProfit2, riskRewardT1, riskRewardT2 };
+  const hasPlan = type !== "NO_VALID_SETUP" && type !== "NEW_LISTING";
+  if (hasPlan && !validPlanLevels(side, entry, stopLoss, takeProfit1)) {
+    blockers.push("Trade plan failed validation (non-finite level or stop/target on the wrong side)");
+    score = Math.min(score, 49);
+  }
+  if (hasPlan && plan.riskRewardT1 < 1.5) {
     blockers.push(`Nearest realistic target offers only ${plan.riskRewardT1.toFixed(1)}R`);
     score = Math.min(score, 49);
   }
+  if (plan.stopBasis === "ATR_FALLBACK" && hasPlan) warnings.push("Stop uses ATR fallback: no valid structural invalidation found");
+  if (plan.targetBasis === "ATR_FALLBACK" && hasPlan) warnings.push("Target uses ATR fallback: no opposing liquidity or structure found");
 
-  const eligible = type !== "NO_VALID_SETUP" && type !== "NEW_LISTING" && blockers.length === 0;
-  const tier: Tier = !eligible ? "NONE" : score >= 80 ? "S" : score >= 68 ? "A" : score >= 55 ? "B" : "NONE";
+  const costs = buildCostModel({
+    marketType,
+    side,
+    takerFeeRate: options.takerFeeRate,
+    spreadPct: volatility.spreadPct,
+    fundingRate: options.fundingRate,
+    fundingIntervalHours: options.fundingIntervalHours,
+  });
+  const netRiskRewardT1 = netRiskReward(entry, stopLoss, takeProfit1, costs);
+  if (hasPlan && netRiskRewardT1 < 1) warnings.push(`After modeled costs the first target offers ${netRiskRewardT1.toFixed(2)}R`);
+
+  const experimental = EXPERIMENTAL_SETUPS.has(type);
+  const eligible = hasPlan && blockers.length === 0;
+  let tier: Tier = !eligible ? "NONE" : score >= 80 ? "S" : score >= 68 ? "A" : score >= 55 ? "B" : "NONE";
+  if (experimental && (tier === "S" || tier === "A")) { tier = "B"; warnings.push("Experimental setup family: tier capped at B until research validates it"); }
   const actionable = tier !== "NONE";
   const effectivePlan = actionable
     ? plan
@@ -378,9 +618,14 @@ export function scanSymbol(
   const degraded = validation.priceValidationStatus !== "VALIDATED";
   const status: SetupStatus = blockers.length > 0
     ? "INVALID"
-    : tier === "NONE" || type === "NO_VALID_SETUP" || type === "NEW_LISTING" || effectivePlan.entryType === "WAIT_FOR_CONFIRMATION"
+    : tier === "NONE" || effectivePlan.entryType === "WAIT_FOR_CONFIRMATION"
       ? "WATCH"
       : degraded ? "DEGRADED_DATA" : effectivePlan.entryType === "LIMIT" ? "WAITING_ENTRY" : "READY";
+  const lifecycle: LifecycleState = status === "INVALID"
+    ? "INVALIDATED"
+    : status === "READY" ? "TRIGGERED"
+      : status === "WAITING_ENTRY" || status === "DEGRADED_DATA" ? (effectivePlan.entryTriggered ? "TRIGGERED" : "WAITING_ENTRY")
+        : hasPlan ? "WATCH" : "CANDIDATE";
   const flags = (Object.keys(evidence) as Array<keyof EvidenceFamilies>).map((family) => ({
     key: family,
     label: `${family.replace(/([A-Z])/g, " $1").toLowerCase()} ${Math.round(evidence[family] * 100)}`,
@@ -391,27 +636,62 @@ export function scanSymbol(
   const active = flags.filter((flag) => flag.strong).map((flag) => flag.key.replace(/([A-Z])/g, " $1").toLowerCase());
   const reason = type === "NO_VALID_SETUP"
     ? blockers[0] ?? "No setup family met its required evidence"
-    : `${type.replaceAll("_", " ").toLowerCase()}, strongest evidence: ${active.join(", ") || "none"}`;
-  const nearestSell = zones.filter((zone) => zone.type === "sell_side" && zone.level < price).sort((a, b) => b.level - a.level)[0] ?? null;
+    : `${short ? "short " : ""}${type.replaceAll("_", " ").toLowerCase()}, strongest evidence: ${active.join(", ") || "none"}`;
+  const nearestOpposing = zones.filter((zone) => zone.type === "sell_side" && zone.level < price).sort((a, b) => b.level - a.level)[0] ?? null;
+
+  const weights = effectiveWeights(type, options.ablate);
+  const evidenceDetail: EvidenceDetail[] = (Object.keys(evidence) as Array<keyof EvidenceFamilies>).map((family) => ({
+    family,
+    score: evidence[family],
+    weight: weights?.[family] ?? 0,
+    contribution: (weights?.[family] ?? 0) * evidence[family] * 100,
+    status: statuses[family].status,
+    note: statuses[family].note,
+    group: statuses[family].group,
+  }));
+  const evidenceCoverage = coreFamilies.filter((family) => statuses[family].status !== "MISSING").length / coreFamilies.length;
+  const adjustments: string[] = [];
+  if (hasPlan && regime.regime === "volatile") adjustments.push("-8 volatile regime");
+  if (hasPlan && regime.regime === "calm" && type === "EARLY_MOMENTUM") adjustments.push("-8 calm regime for momentum");
+  if (hasPlan && context.riskMode === "RISK_OFF") adjustments.push("-6 risk-off BTC context");
+  if (blockers.length > 0) adjustments.push("capped at 49 by blockers");
+  const scoreExplanation = weights
+    ? `Weighted evidence ${evidenceDetail.reduce((sum, item) => sum + item.contribution, 0).toFixed(1)}${adjustments.length ? `; ${adjustments.join("; ")}` : ""}. Heuristic ranking score, not a probability.`
+    : `No setup family qualified; score is the capped mean evidence (max 49). Heuristic, not a probability.`;
+
+  const signalTime = original.h1.at(-1)!.closeTime;
+  const exchange = options.instrument?.exchange ?? "BINANCE";
+  const direction: SignalDirection = actionable ? side : "NEUTRAL";
 
   return {
     symbol,
     tier,
     status,
-    setup: { type, direction: actionable ? "LONG" : "NONE", qualityScore: score, evidenceFamilies: evidence, blockers, warnings },
-    price,
+    setup: {
+      type,
+      direction: actionable ? side : "NONE",
+      qualityScore: score,
+      evidenceFamilies: evidence,
+      blockers,
+      warnings,
+      evidenceDetail,
+      evidenceCoverage,
+      experimental,
+      scoreExplanation,
+    },
+    price: realPrice,
     signalCount,
-    trend4h: structure.trend,
-    structureEvent: structure.event,
+    trend4h: short ? mirrorTrend(structure.trend) : structure.trend,
+    structureEvent: short ? mirrorEvent(structure.event) : structure.event,
     flags,
     reason,
     ...effectivePlan,
-    atr: ind1h.atr,
+    atr: short ? computeIndicators(original.h1).atr : ind1h.atr,
     priceChangePercent: meta.priceChangePercent,
     quoteVolume: meta.quoteVolume,
     candidateReasons: meta.candidateReasons ?? [],
-    nearLiquidity: !!nearestSell,
-    liquidityPrice: nearestSell?.level ?? null,
+    nearLiquidity: !!nearestOpposing,
+    liquidityPrice: nearestOpposing ? mapBack(nearestOpposing.level) : null,
     isNewListing,
     listingAgeHours,
     ...exit,
@@ -425,6 +705,60 @@ export function scanSymbol(
     priceDiscrepancyPct: validation.priceDiscrepancyPct,
     tickerLastPrice: validation.binancePrice,
     candlePolicy: "completed_only",
-    pattern,
+    pattern: short ? { ...pattern, type: MIRROR_PATTERN[pattern.type], bearish: BEARISH_PATTERNS.has(MIRROR_PATTERN[pattern.type]) } : pattern,
+    signalVersion: SIGNAL_VERSION,
+    signalId: stableId(`${SIGNAL_VERSION}|${exchange}:${marketType}:${symbol}|${side}|${type}|${signalTime}`),
+    signalTime,
+    marketType,
+    instrument: options.instrument ?? null,
+    direction,
+    lifecycle,
+    stopBasis: plan.stopBasis,
+    targetBasis: plan.targetBasis,
+    costs,
+    netRiskRewardT1,
+    volatility: short ? volatilityProfile(original.m15, original.h1, meta.quoteVolume, options.spreadBook) : volatility,
+    relativeStrength: relativeStrength(original, options.benchmark ?? null),
+    derivatives: options.derivatives ?? null,
+    alternative: null,
   };
+}
+
+const TIER_RANK: Record<Tier, number> = { S: 0, A: 1, B: 2, NONE: 3 };
+
+/**
+ * Perpetuals: analyse both directions and keep the actionable one. If both directions are actionable the
+ * evidence conflicts, so the instrument is reported as WATCH with a blocker instead of picking a side.
+ */
+export function scanPerpetual(
+  symbol: string,
+  candles: { m15: Candle[]; h1: Candle[]; h4: Candle[] },
+  meta: ScanMeta,
+  options: Omit<ScanOptions, "side" | "marketContext" | "marketType"> & { contexts: { LONG?: MarketContext; SHORT?: MarketContext } }
+): ScanResult | null {
+  const { contexts, ...rest } = options;
+  const long = scanSymbol(symbol, candles, meta, { ...rest, side: "LONG", marketType: "USDT_PERPETUAL", marketContext: contexts.LONG });
+  const short = scanSymbol(symbol, candles, meta, { ...rest, side: "SHORT", marketType: "USDT_PERPETUAL", marketContext: contexts.SHORT });
+  if (!long || !short) return long ?? short;
+  const summary = (result: ScanResult) => ({ direction: (result.setup.direction === "NONE" ? (result === long ? "LONG" : "SHORT") : result.setup.direction) as AnalysisSide, setup: result.setup.type, qualityScore: result.setup.qualityScore, tier: result.tier });
+  if (long.tier !== "NONE" && short.tier !== "NONE") {
+    const conflict = "Long and short analyses are both actionable: conflicting evidence, no direction issued";
+    const pick = long.setup.qualityScore >= short.setup.qualityScore ? long : short;
+    return {
+      ...pick,
+      tier: "NONE",
+      status: "WATCH",
+      direction: "NEUTRAL",
+      lifecycle: "WATCH",
+      entryType: "WAIT_FOR_CONFIRMATION",
+      entryTriggered: false,
+      setup: { ...pick.setup, direction: "NONE", warnings: [...pick.setup.warnings, conflict] },
+      alternative: summary(pick === long ? short : long),
+    };
+  }
+  const better = TIER_RANK[long.tier] < TIER_RANK[short.tier]
+    ? long
+    : TIER_RANK[short.tier] < TIER_RANK[long.tier] ? short
+      : long.setup.qualityScore >= short.setup.qualityScore ? long : short;
+  return { ...better, alternative: summary(better === long ? short : long) };
 }
