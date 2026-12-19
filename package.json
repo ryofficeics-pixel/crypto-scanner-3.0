@@ -1,16 +1,18 @@
 {
   "name": "crypto-scanner",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run tests/unit tests/integration",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
-    "backtest": "tsx scripts/backtest.ts"
+    "backtest": "tsx scripts/backtest.ts",
+    "e2e": "playwright test",
+    "e2e:fixtures": "tsx scripts/make-e2e-fixture.ts"
   },
   "dependencies": {
     "next": "16.5.3",
@@ -20,6 +22,7 @@
   },
   "devDependencies": {
     "@dietrichgebert/ponytail": "^4.8.4",
+    "@playwright/test": "^1.63.0",
     "@types/node": "^20.14.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",

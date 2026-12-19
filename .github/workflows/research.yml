@@ -8,9 +8,21 @@ on:
         required: true
         default: BTCUSDT,ETHUSDT,SOLUSDT
       days:
-        description: Calendar days to download
+        description: Calendar days to download (Gate perpetuals serve ~100 days of 15m history)
         required: true
         default: "180"
+      market:
+        description: spot or futures
+        required: true
+        default: spot
+      provider:
+        description: Perpetual provider for futures (gate or binance; Binance USD-M is geo-restricted from US runners)
+        required: true
+        default: gate
+      ablation:
+        description: Run evidence-family ablations (slower)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,7 +42,10 @@ jobs:
         env:
           SYMBOLS: ${{ inputs.symbols }}
           DAYS: ${{ inputs.days }}
-        run: npm run backtest -- --symbols "$SYMBOLS" --days "$DAYS"
+          MARKET: ${{ inputs.market }}
+          PROVIDER: ${{ inputs.provider }}
+          ABLATION: ${{ inputs.ablation && '--ablation' || '' }}
+        run: npm run backtest -- --symbols "$SYMBOLS" --days "$DAYS" --market "$MARKET" --provider "$PROVIDER" $ABLATION
       - uses: actions/upload-artifact@v4
         with:
           name: research-artifacts

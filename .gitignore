@@ -7,3 +7,5 @@ node_modules/
 tsconfig.tsbuildinfo
 ref/
 research/artifacts/
+test-results/
+playwright-report/
