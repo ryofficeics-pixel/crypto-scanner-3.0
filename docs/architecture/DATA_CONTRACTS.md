@@ -1,0 +1,28 @@
+# Data contracts
+
+## `GET /api/scan`
+Params: `market` = `spot` (default) | `futures` | `combined`; `limit` 20–35 (default 25; combined 20); `futuresProvider` = `auto` | `binance` | `gate` (default env `FUTURES_PROVIDER` or `auto`).
+
+Status: 200 ok (possibly degraded) · 400 bad params · 429 rate limited · 502 required source failed · 500 unexpected (generic body).
+
+Body (`ScanResponseBody`, `schemaVersion: 2`, `signalVersion: "v6.0.0"`):
+`market, scannedAt, durationMs, candidateUniverseCount, futuresUniverseCount, deepScanCount, successfulScanCount, failedScanCount, sourceHealth, futuresProvider, announcements, breadth, marketContext{btc,eth}, symbolCount, candidateCount, failures[], failureDetails[{symbol,marketType,category,message}], funnel{spot,futures}, requestStats{total,retries,bySource,budget}, results[]`.
+
+Backward compatibility: v5 fields kept (`symbolCount`, `candidateCount`, `failures`, `results[].qualityScore/tier/setup/plan`). Additive only.
+
+## `ScanResult` (additions in v6, all optional → additive)
+- `instrument {exchange, marketType, symbol, nativeSymbol, key}`, `marketType`, `direction` LONG|SHORT|NEUTRAL, `lifecycle` CANDIDATE|WATCH|WAITING_ENTRY|TRIGGERED|INVALIDATED.
+- `setup.evidenceDetail[]`: `{family, score, weight, contribution, status OK|PARTIAL|MISSING, note, group}`; `setup.evidenceCoverage` (core families present / 5); `setup.experimental`; `setup.scoreExplanation`; `setup.warnings[]`, `setup.blockers[]`.
+- Plan: existing `entry`, `stopLoss`, `takeProfit1/2`, gross `riskRewardT1/T2` + new `stopBasis`, `targetBasis`, `netRiskRewardT1`, `costs` (fees, slippage, expected funding).
+- `derivatives` (perps): funding, mark/index basis, last/mark divergence, spot-perp premium, OI 4h/24h change, interpretations, `missing[]`.
+- `volatility`, `relativeStrength`, `signalVersion`, `signalId` (FNV hash), `signalTime`, `alternative` (other direction: setup, score, tier).
+
+## Semantics
+- `qualityScore` 0–100 is a rank of evidence quality. **Not a probability of profit.**
+- Tiers: S ≥ 80, A ≥ 68, B ≥ 55 (unchanged from v5). Experimental setups capped at B.
+- Spot results are always LONG or NEUTRAL. Requesting SHORT on spot throws.
+- Perps: both directions evaluated; if both actionable → NEUTRAL + WATCH + conflict warning.
+- Missing evidence is never positive: BTC context 0.4, funding 0.4 (below neutral 0.5); ≥ 2 core families MISSING → blocker.
+
+## Research artifact
+`research/artifacts/<date>_<signalVersion>_<market>_<hash>.{json,md}`: commit, period, params, seed, per-series SHA-256, production variant + splits + folds, stress, baselines, ablations, limitations.

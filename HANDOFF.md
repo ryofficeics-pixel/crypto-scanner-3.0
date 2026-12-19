@@ -1,3 +1,5 @@
+> **Superseded (v6.0.0, 2026-12-19):** current state is in `README.md`, `CLAUDE.md`, `PROGRESS.md` and `docs/`. The v5 notes below are kept for history.
+
 # Crypto Scanner v5 handoff
 
 ## Verdict

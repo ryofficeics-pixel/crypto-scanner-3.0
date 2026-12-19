@@ -1,0 +1,23 @@
+# Repository map (v6)
+
+| Path | Role |
+|---|---|
+| `app/page.tsx`, `app/globals.css`, `app/layout.tsx` | Dashboard (client component), styles, shell |
+| `app/api/scan/route.ts` | `GET /api/scan?market=spot\|futures\|combined&limit=20..35&futuresProvider=auto\|binance\|gate` |
+| `app/api/announcements/route.ts` | Binance listing announcements (optional source) |
+| `lib/scan/run-scan.ts` | Scan orchestration: universes, funnel, deep scan, breadth, health, request stats |
+| `lib/scan/concurrency.ts`, `lib/scan/rate-limit.ts` | Bounded concurrency; per-instance rate limiter |
+| `lib/market/http.ts` | Fetch with timeout/retry/Retry-After, error categories, per-scan telemetry + budget |
+| `lib/market/binance.ts`, `gate.ts`, `candidates.ts`, `types.ts` | Spot data, Gate cross-check, candidate funnel, shared contracts |
+| `lib/market/futures/*` | USDT-perpetual providers: Binance USD-M, Gate USDT; auto fallback |
+| `lib/analytics/*` | Volatility/liquidity, relative strength, breadth + regime |
+| `lib/signals/costs.ts`, `derivatives.ts` | Cost model + net R:R; funding/basis/OI context; futures price validation |
+| `lib/scoring.ts` | Signal engine: evidence families, setup classification, plans, LONG/SHORT, perps both sides |
+| `lib/indicators.ts`, `smc.ts`, `zigzag.ts`, `patterns.ts`, `regime.ts` | Indicator + structure primitives (v5, unchanged semantics) |
+| `lib/binance.ts`, `lib/futures.ts`, `lib/price-validator.ts`, `lib/announcements.ts` | Legacy/compat modules (kept) |
+| `research/backtest/*` | Data slicing, simulator, metrics, runner (walk-forward, stress, baselines, ablation) |
+| `scripts/backtest.ts` | Research CLI; artifacts → `research/artifacts/` (gitignored) |
+| `scripts/make-e2e-fixture.ts` | Regenerates synthetic E2E fixtures |
+| `tests/unit`, `tests/integration`, `tests/e2e` | Vitest unit/integration; Playwright E2E (desktop + mobile) |
+| `.github/workflows/ci.yml`, `research.yml` | CI (typecheck, test, build, e2e); manual research run |
+| `docs/` | Audit, architecture, research, operations docs |

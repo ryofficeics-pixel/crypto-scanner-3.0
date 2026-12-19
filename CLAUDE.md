@@ -1,0 +1,19 @@
+# CLAUDE.md
+
+Research/decision-support scanner. **Not** an execution bot: no orders, no private keys, no account endpoints.
+
+Commands
+- `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, `npm run e2e -- --trace off`
+- `npm run backtest -- --market spot|futures [--provider gate|binance] --symbols A,B --days N --stepHours H`
+- `npm run e2e:fixtures` regenerates synthetic UI fixtures.
+
+Rules
+- Fail closed on price/candle/symbol/contract/timestamp/market-type validation. Never fabricate or fill data.
+- Missing evidence is never positive. Quality score ≠ probability.
+- Do not change signal semantics, weights, thresholds, or API contracts silently: bump `SIGNAL_VERSION`, update `docs/architecture/*` and `docs/CHANGELOG.md`.
+- Spot is LONG-only. Perps may be LONG/SHORT; SHORT reuses LONG logic via `invertCandles`.
+- Production and research must call the same engine functions.
+- No new infra (DB, Redis, queues, workers, WebSockets) or paid APIs.
+- No force-push. No secrets.
+
+Map: see `docs/audit/REPOSITORY_MAP.md`. Data sources: `docs/audit/DATA_SOURCE_MATRIX.md`.

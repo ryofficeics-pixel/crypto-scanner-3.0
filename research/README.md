@@ -18,3 +18,9 @@ Artifacts are written to `research/artifacts/` by default. The runner accepts ei
 Each JSON artifact records the commit, exact period, parameters, deterministic seed, and SHA-256 checksum for every symbol and timeframe. Pass an ISO timestamp with `--end` to rerun an exact historical window.
 
 For large multi-year runs, download and checksum the monthly files from [Binance Public Data](https://github.com/binance/binance-public-data), then add a local archive adapter. Do not put downloaded market data in the application bundle.
+
+## v6 additions
+
+- `--market futures --provider gate|binance` runs USDT perpetuals with historical funding; SHORT signals simulated.
+- Output adds TRAIN / VALIDATION / TEST_HOLDOUT splits, walk-forward folds, stress (2× costs, delayed fill, collisions), baselines (EMA trend, buy-and-hold, cash) and `--ablation` family removal.
+- Methodology and latest results: `docs/research/BACKTEST_METHODOLOGY.md`.
