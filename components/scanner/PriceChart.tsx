@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { IChartApi, ISeriesApi, IPriceLine, UTCTimestamp } from "lightweight-charts";
 import type { ChartCandles } from "@/lib/market/chart-candles";
-import { formatTime, pricePrecision } from "./format";
+import { chartPriceFormat, formatTime } from "./format";
 import { Notice, Segmented, Skeleton } from "./ui";
 
 type Interval = "15m" | "1h" | "4h";
@@ -57,8 +57,7 @@ export function PriceChart({ symbol, market, exchange, levels }: { symbol: strin
       }
       const { candles, volume, api } = chart.current;
       const rows = state.data.candles;
-      const precision = pricePrecision(rows.length ? rows[rows.length - 1][4] : NaN);
-      candles.applyOptions({ priceFormat: { type: "price", precision, minMove: 10 ** -precision } });
+      candles.applyOptions({ priceFormat: chartPriceFormat(rows.length ? rows[rows.length - 1][4] : NaN) });
       candles.setData(rows.map(([t, o, h, l, c]) => ({ time: Math.floor(t / 1000) as UTCTimestamp, open: o, high: h, low: l, close: c })));
       volume.setData(rows.map(([t, o, , , c, v]) => ({ time: Math.floor(t / 1000) as UTCTimestamp, value: v, color: c >= o ? "rgba(47,191,138,0.35)" : "rgba(240,97,109,0.35)" })));
       for (const line of chart.current.lines) candles.removePriceLine(line);

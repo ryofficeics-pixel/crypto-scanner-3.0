@@ -82,3 +82,16 @@ describe("USDT symbol validation", () => {
     expect(parseChartRequest(new URLSearchParams("symbol=WUSDT&market=spot&interval=1h")).symbol).toBe("WUSDT");
   });
 });
+
+describe("chart labels match trade plan rounding", () => {
+  it("formats price-line and crosshair labels exactly like formatPrice", async () => {
+    const { chartPriceFormat, formatPrice } = await import("@/components/scanner/format");
+    // 0.08375 sits on a rounding boundary: chart and plan must agree whatever the float representation.
+    for (const [reference, values] of [[0.0875, [0.08375, 0.083749999, 0.0838, 0.0999]], [1.555, [1.5305, 1.59]], [47077, [46999.5, 47077.4]], [0.0000123, [0.00001234567]]] as const) {
+      const format = chartPriceFormat(reference);
+      for (const value of values) expect(format.formatter(value)).toBe(formatPrice(value));
+      const ticks = format.tickmarksFormatter([...values]);
+      expect(new Set(ticks.map((tick) => (tick.split(".")[1] ?? "").length)).size).toBe(1);
+    }
+  });
+});

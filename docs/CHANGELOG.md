@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.7.2 — 2026-12-20
+Fixed
+- Chart labels (last price, entry/stop/target lines, crosshair) use the trade plan's `formatPrice`, so they match the plan text exactly (was e.g. stop 0.0837 on chart vs 0.0838 in plan). Axis ticks keep one shared precision.
+
 ## 6.7.1 — 2026-12-20
 Fixed
 - Symbol validation accepts single-letter ASCII bases (`WUSDT`, `UUSDT` were rejected). One shared rule `USDT_SYMBOL_RE` (`^[A-Z0-9]{1,24}USDT$`) for Binance spot, Gate spot, `/api/candles` and `HOLDINGS`. Non-ASCII symbols still fail closed.

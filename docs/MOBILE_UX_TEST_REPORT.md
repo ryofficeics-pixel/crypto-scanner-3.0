@@ -42,4 +42,4 @@ mobile-overview, mobile-spot-opportunities, mobile-futures-opportunities, mobile
 - Not measured on a physical Android device; Chromium emulation only. Manual checklist: `docs/ANDROID_DEVICE_TEST.md`.
 
 ## Production check (2026-12-20, Pixel 7 emulation, live data)
-Overview + asset detail load, 0 overflow, 0 console errors; `/api/candles` 200 (Binance USD-M, Gate spot), 400 on invalid symbol; `/api/carry`, `/api/scan` 200. Found and fixed: chart axis rounded sub-$1 prices to 2 decimals (now `pricePrecision`, unit-tested).
+Overview + asset detail load, 0 overflow, 0 console errors; `/api/candles` 200 (Binance USD-M, Gate spot), 400 on invalid symbol; `/api/carry`, `/api/scan` 200. Found and fixed: chart axis rounded sub-$1 prices to 2 decimals (now `pricePrecision`, unit-tested); chart labels now use the plan's `formatPrice` (6.7.2).

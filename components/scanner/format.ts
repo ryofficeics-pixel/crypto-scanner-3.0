@@ -19,6 +19,26 @@ export function pricePrecision(value: number): number {
   return Math.min(10, Math.ceil(-Math.log10(value)) + 3);
 }
 
+/**
+ * Chart price format that renders every label (last price, entry/stop/target lines, crosshair) with formatPrice,
+ * so chart labels match the trade plan text exactly. Axis ticks share one precision so they stay aligned.
+ */
+export function chartPriceFormat(referencePrice: number) {
+  const precision = pricePrecision(referencePrice);
+  return {
+    type: "custom" as const,
+    minMove: 10 ** -precision,
+    formatter: (value: number) => formatPrice(value),
+    tickmarksFormatter: (values: number[]) => {
+      const top = Math.max(...values.filter((value) => Number.isFinite(value) && value > 0));
+      if (!Number.isFinite(top)) return values.map((value) => formatPrice(value));
+      if (top >= 1_000) return values.map((value) => value.toLocaleString("en-US", { maximumFractionDigits: 0 }));
+      const digits = top >= 1 ? 3 : top >= 0.01 ? 4 : pricePrecision(top);
+      return values.map((value) => value.toFixed(digits));
+    },
+  };
+}
+
 export function pct(value: number | null | undefined, digits = 2, signed = true): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return NA;
   return `${signed && value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
