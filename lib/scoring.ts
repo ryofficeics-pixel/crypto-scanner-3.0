@@ -2,6 +2,7 @@ import type { Candle } from "./binance";
 import { KLINES_LIMIT } from "./binance";
 import { computeIndicators, type IndicatorSnapshot } from "./indicators";
 import { computeZigZag, detectStructure, type Pivot, type StructureSnapshot } from "./zigzag";
+import { summarizeStructure, type StructureSummary } from "./structure-summary";
 import { findFairValueGaps, findLiquidityZones, findOrderBlocks, type LiquidityZone } from "./smc";
 import { detectPattern, type PatternResult } from "./patterns";
 import type { FundingRate } from "./futures";
@@ -148,6 +149,8 @@ export interface ScanResult {
   alternative?: { direction: AnalysisSide; setup: SetupType; qualityScore: number; tier: Tier } | null;
   /** Pinned holding (configured watchlist): deep-scanned regardless of the candidate funnel. */
   holding?: boolean;
+  /** 4h structure the engine evaluated (pivots, BOS/CHoCH, liquidity sweeps/reclaims), real prices. Read-only. */
+  structure?: StructureSummary;
 }
 
 interface ScanMeta {
@@ -723,6 +726,7 @@ export function scanSymbol(
     relativeStrength: relativeStrength(original, options.benchmark ?? null),
     derivatives: options.derivatives ?? null,
     alternative: null,
+    structure: summarizeStructure({ candles: h4, pivots: pivots4h, structure, zones, deviationPct: 2.5, short, realPrice }),
   };
 }
 

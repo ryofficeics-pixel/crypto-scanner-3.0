@@ -4,9 +4,9 @@ Fixtures are synthetic (`npm run e2e:fixtures`); E2E proves layout/semantics, no
 
 ## Gates (2026-12-20)
 - `npm run typecheck` pass
-- `npm test` 119/119 pass (16 files; adds `tests/unit/ui-logic.test.ts`)
+- `npm test` 124/124 pass (17 files; adds `ui-logic`, `structure-summary` tests)
 - `npm run build` pass
-- `npm run e2e -- --trace off` 34/34 pass (17 tests × desktop/mobile projects, ~26 s)
+- `npm run e2e -- --trace off` 36/36 pass (18 tests × desktop/mobile projects, ~26 s)
 
 ## E2E coverage (`tests/e2e/dashboard.spec.ts`)
 Overview; market selector + persistence; scanner search/filters/sort/reset; card expand + Missing evidence; spot never SHORT; required-source failure + retry; optional-source degradation; stale + partial; asset detail + chart + resize + close; chart failure (no synthetic candles); holdings (PINNED, Gate-only validation text, Unvalidated); research labels; Extreme fail-closed; bottom nav (mobile) / sidebar (desktop); keyboard focus + skip link; no execution/wallet UI; viewport matrix.
@@ -38,7 +38,6 @@ mobile-overview, mobile-spot-opportunities, mobile-futures-opportunities, mobile
 
 ## Known issues
 - Synthetic candle fixture is not on the scan fixture's price scale, so plan lines sit off-chart in screenshots (real data unaffected).
-- Market structure section can't show pivots/BOS/CHoCH/sweeps: the scan API doesn't expose them (engine change required).
 - Holdings view shows data only for the selected market's scan.
 - Not measured on a physical Android device; Chromium emulation only.
 

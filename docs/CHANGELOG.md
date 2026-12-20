@@ -1,5 +1,10 @@
 # Changelog
 
+## 6.6.0 — 2026-12-20
+Added
+- `ScanResult.structure` (additive, optional): 4h confirmed pivots, latest BOS/CHoCH (level + time), nearest liquidity pools with sweep/reclaim state. Taken from the engine's existing computation; scores, setups, thresholds and `SIGNAL_VERSION` (v6.0.0) unchanged. Pinned holdings (ZEREBRO, EVAA) included.
+- UI: asset detail "Market structure" lists pivots and liquidity pools; chart draws the BOS/CHoCH level; Holdings shows a 4h structure summary per pinned holding.
+
 ## 6.5.0 — 2026-12-20 (UI label 5.0)
 Added
 - Mobile-first UI 5.0 (`components/scanner/*`): bottom nav (Overview, Opportunities, Scanner, Holdings, More), desktop sidebar, hash routes, asset detail dialog with candlestick + volume chart, compact scanner rows with search/filters/sort, Holdings, Research (Extreme, carry, frozen scanner backtest, failed experiments), Diagnostics, Settings.

@@ -16,4 +16,4 @@
 | Docs | Done |
 | Deployment | Done 2026-12-20 (Vercel production, `master`) |
 
-Open: setup concentration (LSR), negative backtests, vitest 5 upgrade, shared cache/rate limit, structure pivots/BOS not exposed to UI, real-device Android test.
+Open: setup concentration (LSR), negative backtests, vitest 5 upgrade, shared cache/rate limit, real-device Android test.

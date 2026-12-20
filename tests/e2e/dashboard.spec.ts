@@ -167,6 +167,9 @@ test("asset detail opens from the scanner with chart and plan, and back closes i
     return widest - (box ? box.x + box.width : 0);
   }).toBeLessThanOrEqual(1);
   expect(before?.width ?? 0).toBeGreaterThan(200);
+  await dialog.getByText("Market structure", { exact: true }).click();
+  await expect(dialog).toContainText("Latest break");
+  await expect(dialog).toContainText("Confirmed pivots");
   await dialog.getByRole("button", { name: "Close asset detail" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".scan-rows")).toBeVisible();
@@ -196,6 +199,41 @@ test("holdings: pinned assets are badged, validated and the Extreme rule is labe
   await expect(trend).toContainText("ZEREBRO");
   await expect(trend).toContainText("Cash");
   await expect(trend).toContainText("EVAAUSDT daily data is stale");
+  const structure = page.getByRole("list", { name: "Holdings market structure" });
+  await expect(structure).toContainText("ZEREBRO");
+  await expect(structure).toContainText("EVAA");
+  await expect(structure).toContainText("4h trend (confirmed pivots)");
+});
+
+test("asset detail shows the engine's 4h structure: break, liquidity sweeps/reclaims and pivots", async ({ page }) => {
+  const base = spot as { results: Array<Record<string, unknown>> };
+  const first = base.results[0] as { symbol: string; price: number };
+  const t = Date.UTC(2026, 11, 18, 4);
+  const structure = {
+    timeframe: "4h", deviationPct: 2.5, breakMode: "close", analysisSide: "LONG", trend: "up",
+    event: "CHOCH_BULLISH", eventLevel: first.price * 0.98, eventTime: t + 8 * 3_600_000,
+    pivots: [
+      { type: "low", price: first.price * 0.9, time: t - 16 * 3_600_000, confirmedTime: t - 8 * 3_600_000 },
+      { type: "high", price: first.price * 0.98, time: t - 8 * 3_600_000, confirmedTime: t },
+    ],
+    liquidity: [
+      { side: "sell_side", level: first.price * 0.9, touches: 2, swept: true, sweptTime: t, reclaimed: true, reclaimedTime: t + 4 * 3_600_000 },
+      { side: "buy_side", level: first.price * 1.05, touches: 3, swept: false, sweptTime: null, reclaimed: false, reclaimedTime: null },
+    ],
+  };
+  await mockScan(page);
+  await page.unroute("**/api/scan**");
+  await page.route("**/api/scan**", (route) => route.fulfill({ json: { ...base, scannedAt: new Date().toISOString(), results: [{ ...first, structure }, ...base.results.slice(1)] } }));
+  await page.goto("/#/scanner");
+  await page.locator(".scan-rows .row").filter({ hasText: first.symbol.replace(/USDT$/, "") }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Market structure", { exact: true }).click();
+  await expect(dialog).toContainText("Change of character ▲");
+  const pools = dialog.getByRole("list", { name: "Liquidity pools" });
+  await expect(pools).toContainText("Swept + reclaimed");
+  await expect(pools).toContainText("Untouched");
+  await expect(pools).toContainText("Buy-side · above highs");
+  await expect(dialog.getByRole("list", { name: "Confirmed pivots" }).locator("li")).toHaveCount(2);
 });
 
 test("research shows Extreme, carry and backtests with honest labels", async ({ page }) => {

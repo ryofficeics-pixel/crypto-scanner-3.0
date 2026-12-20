@@ -1,10 +1,11 @@
 "use client";
 
-import { isPerp, pct, resultKey } from "./format";
+import { baseAsset, isPerp, pct, resultKey } from "./format";
 import type { JsonState } from "./hooks";
 import { OpportunityCard } from "./OpportunityCard";
 import type { ExtremeResponse, ScanMarket, ScanResponse } from "./types";
-import { Metric, Notice, Section, Skeleton, Tag } from "./ui";
+import { MarketTag, Metric, Notice, Section, Skeleton, Tag } from "./ui";
+import { StructurePanel } from "./StructurePanel";
 
 export function Holdings({ market, data, extreme, onOpen }: { market: ScanMarket; data: ScanResponse | null; extreme: JsonState<ExtremeResponse>; onOpen: (key: string) => void }) {
   const results = data?.results.filter((result) => result.holding) ?? [];
@@ -18,6 +19,19 @@ export function Holdings({ market, data, extreme, onOpen }: { market: ScanMarket
         {data && results.length === 0 && <Notice tone="neutral">No pinned holding returned by this scan.</Notice>}
         {missing.length > 0 && <Notice tone="warn">Not in this scan: {missing.join(", ")}. See Diagnostics for failures.</Notice>}
         <div className="cards">{results.map((result) => <OpportunityCard key={resultKey(result)} result={result} onOpen={onOpen} />)}</div>
+        {results.length > 0 && (
+          <>
+            <h3 className="sub-title">4h market structure</h3>
+            <ul className="cards" aria-label="Holdings market structure">
+              {results.map((result) => (
+                <li className="card" key={`structure:${resultKey(result)}`}>
+                  <div className="card-head"><h3><span className="sym">{baseAsset(result)}</span> <MarketTag result={result} /></h3></div>
+                  <StructurePanel result={result} compact />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         {data && results.some((result) => !isPerp(result) && result.instrument?.exchange === "GATE") && <p className="hint">Gate-only spot prices cannot be cross-validated against Binance.</p>}
       </Section>
       <Section title="Daily trend · Extreme rule" id="hold-trend" action={<Tag tone="warn">Unvalidated</Tag>}>

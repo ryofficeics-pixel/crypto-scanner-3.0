@@ -5,6 +5,7 @@ import type { ScanResult } from "@/lib/scoring";
 import { baseAsset, formatPrice, formatTime, isPerp, pct, readable, validationText, venueLabel } from "./format";
 import { DerivativesPanel, EvidencePanel, TradePlan, entryStateText } from "./OpportunityCard";
 import { PriceChart } from "./PriceChart";
+import { StructurePanel } from "./StructurePanel";
 import { DirectionTag, HoldingTag, MarketTag, Metric, Notice, StatusTag, toneOf } from "./ui";
 
 function Disclosure({ title, open = false, children }: { title: string; open?: boolean; children: React.ReactNode }) {
@@ -27,6 +28,7 @@ export function AssetDetail({ result, missingKey, onClose }: { result: ScanResul
     { price: result.entry, label: "Entry", color: "#4c8dff" },
     { price: result.stopLoss, label: "Stop", color: "#f0616d" },
     { price: result.takeProfit1, label: "T1", color: "#2fbf8a" },
+    ...(result.structure?.eventLevel != null ? [{ price: result.structure.eventLevel, label: result.structure.event.startsWith("CHOCH") ? "CHoCH" : "BOS", color: "#e9b04a" }] : []),
   ] : [], [result]);
 
   return (
@@ -74,13 +76,10 @@ export function AssetDetail({ result, missingKey, onClose }: { result: ScanResul
           </Disclosure>
 
           <Disclosure title="Market structure">
+            <StructurePanel result={result} />
             <dl className="metrics metrics-4">
-              <Metric label="Latest structure event" value={readable(result.structureEvent)} />
-              <Metric label="4h trend" value={result.trend4h} />
               <Metric label="Pattern" value={`${readable(result.pattern.type)} · ${readable(result.pattern.status)}`} sub={result.pattern.description} />
-              <Metric label="Nearest liquidity" value={result.liquidityPrice !== null ? formatPrice(result.liquidityPrice) : "n/a"} sub={result.nearLiquidity ? "Price is near this level" : undefined} />
             </dl>
-            <p className="hint">The API exposes the latest structure event and pattern; individual pivots, BOS/CHoCH levels and sweeps are evaluated in the engine but not returned, so they are not drawn.</p>
           </Disclosure>
 
           <Disclosure title="Indicators">

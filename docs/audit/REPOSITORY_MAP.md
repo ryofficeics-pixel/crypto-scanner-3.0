@@ -19,6 +19,7 @@
 | `lib/signals/costs.ts`, `derivatives.ts` | Cost model + net R:R; funding/basis/OI context; futures price validation |
 | `lib/scoring.ts` | Signal engine: evidence families, setup classification, plans, LONG/SHORT, perps both sides |
 | `lib/indicators.ts`, `smc.ts`, `zigzag.ts`, `patterns.ts`, `regime.ts` | Indicator + structure primitives (v5, unchanged semantics) |
+| `lib/structure-summary.ts` | Read-only 4h structure summary attached to `ScanResult.structure` |
 | `lib/binance.ts`, `lib/futures.ts`, `lib/price-validator.ts`, `lib/announcements.ts` | Legacy/compat modules (kept) |
 | `lib/strategies/extreme.ts`, `extreme-live.ts`, `app/api/extreme/route.ts` | Extreme strategy engine (shared with research), live signal, API |
 | `research/strategies/*` | Strategy search (pre-registered protocol) and torture tests |
