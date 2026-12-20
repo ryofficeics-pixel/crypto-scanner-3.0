@@ -1,5 +1,13 @@
 # Changelog
 
+## 6.8.0 — 2026-12-20
+Added
+- `GET /api/holdings` (additive): pinned holdings (ZEREBRO, EVAA) in spot and USDT perps via `runScan` holdings-only mode. Same engine, validation and per-symbol results as `/api/scan`.
+- Holdings view shows every holding in both markets regardless of the market selector; missing listings are named with their reason; fails closed with retry. Asset detail opens holdings from either market.
+Changed
+- E2E chart fixture scaled to the spot fixture's price so plan lines sit on the chart; new `holdings.json` fixture.
+- Tooling: vitest 3 → 5.1.2, `@types/node` 22, CI Node 20 → 22 (vitest 5 requires Node ≥ 22.12; Node 20 is end-of-life).
+
 ## 6.7.2 — 2026-12-20
 Fixed
 - Chart labels (last price, entry/stop/target lines, crosshair) use the trade plan's `formatPrice`, so they match the plan text exactly (was e.g. stop 0.0837 on chart vs 0.0838 in plan). Axis ticks keep one shared precision.

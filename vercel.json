@@ -2,6 +2,9 @@
   "functions": {
     "app/api/scan/route.ts": {
       "maxDuration": 60
+    },
+    "app/api/holdings/route.ts": {
+      "maxDuration": 60
     }
   },
   "regions": [

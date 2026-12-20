@@ -37,8 +37,6 @@ Notes
 mobile-overview, mobile-spot-opportunities, mobile-futures-opportunities, mobile-combined-scanner, mobile-holdings, mobile-research, mobile-asset-detail, mobile-320-overview, desktop-overview, desktop-scanner, desktop-asset-detail; before/after 360 and 1440.
 
 ## Known issues
-- Synthetic candle fixture is not on the scan fixture's price scale, so plan lines sit off-chart in screenshots (real data unaffected).
-- Holdings view shows data only for the selected market's scan.
 - Not measured on a physical Android device; Chromium emulation only. Manual checklist: `docs/ANDROID_DEVICE_TEST.md`.
 
 ## Production check (2026-12-20, Pixel 7 emulation, live data)

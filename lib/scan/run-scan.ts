@@ -75,6 +75,12 @@ export const GATE_PERP_MAX_DEEP_SCAN = 60;
 export const scanBudget = (params: Pick<ScanParams, "market" | "limit">) => 150 + 6 * params.limit * (params.market === "combined" ? 2 : 1);
 const TIER_ORDER = { S: 0, A: 1, B: 2, NONE: 3 } as const;
 
+/** `/api/holdings`: both markets, holdings only. Provider preference follows env FUTURES_PROVIDER like `/api/scan`. */
+export function holdingsScanParams(): ScanParams {
+  const provider = (process.env.FUTURES_PROVIDER ?? "auto").toLowerCase();
+  return { market: "combined", limit: MIN_DEEP_SCAN, futuresProvider: provider === "binance" || provider === "gate" ? provider : "auto" };
+}
+
 export function parseScanParams(url: URL): { ok: true; params: ScanParams } | { ok: false; error: string } {
   const rawMarket = (url.searchParams.get("market") ?? "spot").toLowerCase();
   if (rawMarket !== "spot" && rawMarket !== "futures" && rawMarket !== "combined") return { ok: false, error: "market must be spot, futures or combined" };
@@ -118,6 +124,11 @@ interface ScanDeps {
   budget?: number;
   /** Pinned holdings; defaults to env HOLDINGS or DEFAULT_HOLDINGS. */
   holdings?: string[];
+  /**
+   * Skip candidate selection and deep-scan only pinned holdings (`/api/holdings`). Same engine, same per-symbol
+   * inputs (completed candles, BTC context, validation); breadth is computed after analysis and never feeds it.
+   */
+  holdingsOnly?: boolean;
 }
 
 export async function runScan(params: ScanParams, deps: ScanDeps = {}): Promise<{ status: number; body: ScanResponseBody | Record<string, unknown> }> {
@@ -170,8 +181,8 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
     };
   }
 
-  const spotCandidates = wantSpot && overview ? rankCandidates(overview.tickers, { deepScanCount: params.limit }) : [];
-  const futuresCandidates = wantFutures && futuresUniverse ? rankCandidates(futuresUniverse.tickers.map(futuresAsTicker), { deepScanCount: provider?.exchange === "GATE" ? Math.min(params.limit, GATE_PERP_MAX_DEEP_SCAN) : params.limit, seed: `futures:${new Date(now()).toISOString().slice(0, 10)}` }) : [];
+  const spotCandidates = wantSpot && overview && !deps.holdingsOnly ? rankCandidates(overview.tickers, { deepScanCount: params.limit }) : [];
+  const futuresCandidates = wantFutures && futuresUniverse && !deps.holdingsOnly ? rankCandidates(futuresUniverse.tickers.map(futuresAsTicker), { deepScanCount: provider?.exchange === "GATE" ? Math.min(params.limit, GATE_PERP_MAX_DEEP_SCAN) : params.limit, seed: `futures:${new Date(now()).toISOString().slice(0, 10)}` }) : [];
   const futuresBySymbol = new Map(futuresUniverse?.tickers.map((ticker) => [ticker.instrument.symbol, ticker]) ?? []);
   const spotBySymbol = new Map(overview?.tickers.map((ticker) => [ticker.symbol, ticker]) ?? []);
 

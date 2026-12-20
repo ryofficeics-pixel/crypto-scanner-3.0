@@ -1,24 +1,30 @@
 "use client";
 
-import { baseAsset, isPerp, pct, resultKey } from "./format";
+import { baseAsset, formatTime, isPerp, pct, resultKey } from "./format";
 import type { JsonState } from "./hooks";
 import { OpportunityCard } from "./OpportunityCard";
-import type { ExtremeResponse, ScanMarket, ScanResponse } from "./types";
+import type { ExtremeResponse, ScanResponse } from "./types";
 import { MarketTag, Metric, Notice, Section, Skeleton, Tag } from "./ui";
 import { StructurePanel } from "./StructurePanel";
 
-export function Holdings({ market, data, extreme, onOpen }: { market: ScanMarket; data: ScanResponse | null; extreme: JsonState<ExtremeResponse>; onOpen: (key: string) => void }) {
-  const results = data?.results.filter((result) => result.holding) ?? [];
+export function Holdings({ all, onRetry, extreme, onOpen }: { all: JsonState<ScanResponse>; onRetry: () => void; extreme: JsonState<ExtremeResponse>; onOpen: (key: string) => void }) {
+  const data = all.status === "ok" ? all.data : null;
+  const results = (data?.results.filter((result) => result.holding) ?? []).sort((a, b) => a.symbol.localeCompare(b.symbol) || Number(isPerp(a)) - Number(isPerp(b)));
   const configured = extreme.status === "ok" ? extreme.data.holdings.map((item) => item.symbol) : [];
-  const missing = data ? configured.filter((symbol) => !results.some((result) => result.symbol === symbol)) : [];
+  const failures = data?.failureDetails ?? [];
+  const missing = data ? configured.flatMap((symbol) => (["SPOT", "USDT_PERPETUAL"] as const)
+    .filter((marketType) => !results.some((result) => result.symbol === symbol && (marketType === "SPOT" ? !isPerp(result) : isPerp(result))))
+    .map((marketType) => ({ symbol, marketType, reason: failures.find((item) => item.symbol === symbol && item.marketType === marketType)?.message }))) : [];
   return (
     <>
       <p className="hint">Pinned holdings are a configured watchlist (env <code>HOLDINGS</code>). They skip candidate selection only; every validation still applies. No wallet or balance is connected.</p>
-      <Section title={`Scanner view · ${market === "combined" ? "spot + perp" : market}`} id="hold-scan">
-        {!data && <Skeleton lines={3} />}
-        {data && results.length === 0 && <Notice tone="neutral">No pinned holding returned by this scan.</Notice>}
-        {missing.length > 0 && <Notice tone="warn">Not in this scan: {missing.join(", ")}. See Diagnostics for failures.</Notice>}
+      <Section title="All markets · spot + perp" id="hold-scan" action={data && <span className="hint">{formatTime(data.scannedAt)}</span>}>
+        {all.status === "loading" && <Skeleton lines={3} />}
+        {all.status === "error" && <Notice tone="neg" role="alert">Holdings scan failed: {all.error}. No holding data shown. <button type="button" className="btn-ghost" onClick={onRetry}>Retry</button></Notice>}
+        {data && results.length === 0 && <Notice tone="neutral">No pinned holding returned. Check the <code>HOLDINGS</code> setting and Diagnostics.</Notice>}
+        {missing.length > 0 && <Notice tone="warn">Not available: {missing.map((item) => `${item.symbol.replace(/USDT$/, "")} ${item.marketType === "SPOT" ? "spot" : "perp"}${item.reason ? ` (${item.reason})` : ""}`).join("; ")}.</Notice>}
         <div className="cards">{results.map((result) => <OpportunityCard key={resultKey(result)} result={result} onOpen={onOpen} />)}</div>
+        {results.some((result) => !isPerp(result) && result.instrument?.exchange === "GATE") && <p className="hint">Gate-only spot prices cannot be cross-validated against Binance.</p>}
         {results.length > 0 && (
           <>
             <h3 className="sub-title">4h market structure</h3>
@@ -32,7 +38,6 @@ export function Holdings({ market, data, extreme, onOpen }: { market: ScanMarket
             </ul>
           </>
         )}
-        {data && results.some((result) => !isPerp(result) && result.instrument?.exchange === "GATE") && <p className="hint">Gate-only spot prices cannot be cross-validated against Binance.</p>}
       </Section>
       <Section title="Daily trend · Extreme rule" id="hold-trend" action={<Tag tone="warn">Unvalidated</Tag>}>
         {extreme.status === "loading" && <Skeleton lines={2} />}

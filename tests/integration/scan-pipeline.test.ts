@@ -80,6 +80,22 @@ describe("scan pipeline with mocked providers", () => {
     expect(scan.failureDetails.some((item) => item.category === "budget_exceeded")).toBe(false);
   }, 30_000);
 
+  it("holdings-only mode scans just the pinned coins in both markets with results identical to the full scan", async () => {
+    const holdings = ["ZEREBROUSDT", "EVAAUSDT"];
+    const now = Date.UTC(2026, 11, 19, 12);
+    const full = (await runScan({ ...spot, market: "combined", limit: 20 }, { fetcher: mockMarket({ symbols: 30, gateOnly: holdings }, now).fetcher, now: () => now, holdings })).body as ScanResponseBody;
+    const only = (await runScan({ ...spot, market: "combined", limit: 20 }, { fetcher: mockMarket({ symbols: 30, gateOnly: holdings }, now).fetcher, now: () => now, holdings, holdingsOnly: true })).body as ScanResponseBody;
+    expect(only.results.every((result) => result.holding)).toBe(true);
+    expect(only.results.map((result) => `${result.symbol}:${result.marketType}`).sort()).toEqual(["EVAAUSDT:SPOT", "EVAAUSDT:USDT_PERPETUAL", "ZEREBROUSDT:SPOT", "ZEREBROUSDT:USDT_PERPETUAL"]);
+    for (const result of only.results) {
+      const twin = full.results.find((item) => item.symbol === result.symbol && item.marketType === result.marketType)!;
+      expect(twin, `${result.symbol} ${result.marketType}`).toBeDefined();
+      expect(result.setup).toEqual(twin.setup);
+      expect([result.entry, result.stopLoss, result.takeProfit1, result.status]).toEqual([twin.entry, twin.stopLoss, twin.takeProfit1, twin.status]);
+    }
+    expect(only.requestStats.total).toBeLessThan(full.requestStats.total);
+  }, 30_000);
+
   it("stops at the request budget instead of hammering providers", async () => {
     const { fetcher, stats } = mockMarket();
     const { body } = await runScan(spot, { fetcher, budget: 30 });

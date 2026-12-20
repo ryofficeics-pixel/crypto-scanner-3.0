@@ -32,6 +32,9 @@ Backward compatibility: v5 fields kept (`symbolCount`, `candidateCount`, `failur
 ## `GET /api/extreme` (6.2.0)
 200: `{ version, asOf, btcClose, sma100, distancePct, spot{state LONG|CASH, since, daysInState}, perp{state LONG|SHORT, since, daysInState}, recentSwitches[], nextDecision, evidence, holdings[] }`. `holdings[]` (6.3.0): `{ symbol, ok: true, venue BINANCE|GATE, asOf, close, sma100, distancePct, spot, perp, recentSwitches, nextDecision, history|null }` or `{ symbol, ok: false, error }` (stale/gapped/short/unavailable, per holding). `history` = in-sample replay `{ days, from, ruleReturn, ruleMaxDrawdown, holdReturn, holdMaxDrawdown, tradeCost }`; unvalidated, informational. 502 `{ error }` when BTC daily data is stale (> 2 days), gapped or shorter than 102 days. 429 when rate limited (20/min/instance).
 
+## `GET /api/holdings` (6.8.0)
+Same body as `/api/scan` (`market: "combined"`), but only pinned holdings are deep-scanned in spot and USDT perps (`runScan(..., { holdingsOnly: true })`). Per-symbol results are identical to `/api/scan` for the same inputs (same engine, validation and BTC context; breadth is computed after analysis). Holdings not listed in a market appear in `failureDetails`. 502 when a required source fails (fail closed, as `/api/scan`). 429 rate limited (10/min/instance). Used by the Holdings view only.
+
 ## `GET /api/candles` (6.5.0)
 Query: `symbol` (`^[A-Z0-9]{1,24}USDT$`), `market` spot|futures, `exchange` BINANCE|GATE, `interval` 15m|1h|4h, `limit` 20..500. 200: `{ symbol, market, exchange, interval, candles[[openTime, open, high, low, close, volume]], gaps, completedOnly: true, fetchedAt }` (completed candles only; reuses scan adapters). 400 `{ error }` invalid params. 502 `{ error }` upstream failure or invalid data. 429 rate limited (60/min/instance). `Cache-Control: public, max-age=30`. Chart only; never used by signals.
 

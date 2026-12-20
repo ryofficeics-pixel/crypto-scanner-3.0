@@ -5,6 +5,7 @@ import combined from "./fixtures/scan-combined.json";
 import extreme from "./fixtures/extreme.json";
 import carry from "./fixtures/carry.json";
 import candles from "./fixtures/candles.json";
+import holdingsScan from "./fixtures/holdings.json";
 
 const fixtures: Record<string, unknown> = { spot, futures, combined };
 const VIEWPORTS: Array<[number, number]> = [[320, 700], [360, 800], [375, 812], [390, 844], [412, 915], [430, 932], [768, 1024], [1024, 768], [1440, 900]];
@@ -13,6 +14,7 @@ async function mockScan(page: Page, override?: { status: number; body: unknown }
   await page.route("**/api/extreme**", (route) => route.fulfill({ json: extreme }));
   await page.route("**/api/carry**", (route) => route.fulfill({ json: carry }));
   await page.route("**/api/candles**", (route) => route.fulfill({ json: candles }));
+  await page.route("**/api/holdings**", (route) => route.fulfill({ json: { ...holdingsScan, scannedAt: new Date().toISOString() } }));
   await page.route("**/api/scan**", async (route) => {
     if (override) return route.fulfill({ status: override.status, json: override.body });
     const market = new URL(route.request().url()).searchParams.get("market") ?? "spot";
@@ -203,6 +205,34 @@ test("holdings: pinned assets are badged, validated and the Extreme rule is labe
   await expect(structure).toContainText("ZEREBRO");
   await expect(structure).toContainText("EVAA");
   await expect(structure).toContainText("4h trend (confirmed pivots)");
+});
+
+test("holdings show spot and perp for every pinned coin regardless of the market selector", async ({ page }) => {
+  await mockScan(page);
+  await page.goto("/");
+  await market(page, "Spot");
+  await goTo(page, "Holdings");
+  const all = page.getByRole("region", { name: /All markets/ });
+  for (const symbol of ["ZEREBRO", "EVAA"]) {
+    await expect(all.locator(".card").filter({ hasText: symbol }).filter({ hasText: "SPOT ·" }).first()).toBeVisible();
+    await expect(all.locator(".card").filter({ hasText: symbol }).filter({ hasText: "PERP ·" }).first()).toBeVisible();
+  }
+  await all.getByRole("button", { name: "Details" }).first().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("dialog")).not.toContainText("not in the current scan");
+});
+
+test("holdings scan failure fails closed with retry", async ({ page }) => {
+  await mockScan(page);
+  let calls = 0;
+  await page.unroute("**/api/holdings**");
+  await page.route("**/api/holdings**", (route) => { calls++; return calls === 1 ? route.fulfill({ status: 502, json: { error: "Binance spot overview HTTP 503" } }) : route.fulfill({ json: { ...holdingsScan, scannedAt: new Date().toISOString() } }); });
+  await page.goto("/#/holdings");
+  const all = page.getByRole("region", { name: /All markets/ });
+  await expect(all.getByRole("alert")).toContainText("Holdings scan failed: Binance spot overview HTTP 503");
+  await expect(all.locator(".card")).toHaveCount(0);
+  await all.getByRole("button", { name: "Retry" }).click();
+  await expect(all.locator(".card").filter({ hasText: "ZEREBRO" }).first()).toBeVisible();
 });
 
 test("asset detail shows the engine's 4h structure: break, liquidity sweeps/reclaims and pivots", async ({ page }) => {

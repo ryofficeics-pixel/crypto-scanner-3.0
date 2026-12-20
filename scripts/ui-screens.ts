@@ -11,6 +11,7 @@ async function mock(page: Page) {
   await page.route("**/api/extreme**", (route) => route.fulfill({ json: fx("extreme") }));
   await page.route("**/api/carry**", (route) => route.fulfill({ json: fx("carry") }));
   await page.route("**/api/candles**", (route) => route.fulfill({ json: fx("candles") }));
+  await page.route("**/api/holdings**", (route) => route.fulfill({ json: { ...(fx("holdings") as object), scannedAt: new Date().toISOString() } }));
   await page.route("**/api/scan**", (route) => {
     const market = new URL(route.request().url()).searchParams.get("market") ?? "spot";
     return route.fulfill({ json: { ...fx(`scan-${market}`), scannedAt: new Date().toISOString() } });

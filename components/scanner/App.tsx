@@ -11,7 +11,7 @@ import { Opportunities } from "./Opportunities";
 import { Overview } from "./Overview";
 import { Research } from "./Research";
 import { Scanner } from "./Scanner";
-import type { CarryResponse, ExtremeResponse, ScanMarket, View } from "./types";
+import type { CarryResponse, ExtremeResponse, ScanMarket, ScanResponse, View } from "./types";
 import { MORE_VIEWS, PRIMARY_VIEWS, VIEW_LABEL } from "./types";
 import { Notice, Segmented } from "./ui";
 
@@ -41,11 +41,20 @@ export function ScannerApp() {
   const [carryWanted, setCarryWanted] = useState(false);
   useEffect(() => { if (route.view === "research") setCarryWanted(true); }, [route.view]);
   const [carry] = useJson<CarryResponse>(carryWanted ? "/api/carry" : null);
+  // Holdings in both markets, loaded only when the Holdings view (or a holding's detail) is opened.
+  const [holdingsWanted, setHoldingsWanted] = useState(false);
+  useEffect(() => { if (route.view === "holdings") setHoldingsWanted(true); }, [route.view]);
+  const [holdingsScan, retryHoldings] = useJson<ScanResponse>(holdingsWanted ? "/api/holdings" : null);
 
   // `now` ticks every minute so staleness is re-evaluated without network polling.
   const stale = data ? Math.max(now, Date.now()) - new Date(data.scannedAt).getTime() > STALE_AFTER_MS : false;
   const health = scanHealth(market, data, error, loading, stale, fromCache, online);
-  const assetResult = useMemo(() => (route.asset && data ? data.results.find((result) => resultKey(result) === route.asset) ?? null : null), [route.asset, data]);
+  const assetResult = useMemo(() => {
+    if (!route.asset) return null;
+    const fromScan = data?.results.find((result) => resultKey(result) === route.asset);
+    const fromHoldings = holdingsScan.status === "ok" ? holdingsScan.data.results.find((result) => resultKey(result) === route.asset) : undefined;
+    return fromScan ?? fromHoldings ?? null;
+  }, [route.asset, data, holdingsScan]);
   const navView: View = (MORE_VIEWS as string[]).includes(route.view) ? "more" : route.view;
   const setMarket = (value: ScanMarket) => { if (value !== market) update({ market: value }); };
 
@@ -53,7 +62,7 @@ export function ScannerApp() {
   switch (route.view) {
     case "opportunities": content = <Opportunities market={market} data={data} onOpen={openAsset} />; break;
     case "scanner": content = <Scanner key={market} market={market} data={data} onOpen={openAsset} />; break;
-    case "holdings": content = <Holdings market={market} data={data} extreme={extreme} onOpen={openAsset} />; break;
+    case "holdings": content = <Holdings all={holdingsScan} onRetry={retryHoldings} extreme={extreme} onOpen={openAsset} />; break;
     case "more": content = <MoreMenu onGo={go} />; break;
     case "research": content = <Research extreme={extreme} carry={carry} />; break;
     case "context": content = <MarketContextView data={data} />; break;

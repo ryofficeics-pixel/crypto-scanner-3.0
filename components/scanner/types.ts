@@ -25,6 +25,7 @@ export interface ScanResponse {
   breadth?: BreadthSnapshot | null;
   marketContext?: { btc: MarketContext | null; eth: MarketContext | null };
   failures?: string[];
+  failureDetails?: Array<{ symbol: string; marketType: "SPOT" | "USDT_PERPETUAL"; category: string; message: string }>;
   requestStats?: { total: number };
   results: ScanResult[];
 }

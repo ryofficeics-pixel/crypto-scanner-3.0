@@ -5,6 +5,7 @@
 | `app/page.tsx`, `app/globals.css`, `app/layout.tsx` | Renders `ScannerApp`; design tokens/styles; shell |
 | `components/scanner/*` | UI 5.0: App shell/nav, Overview, Opportunities, Scanner, Holdings, Research, More (context, announcements, diagnostics, settings), AssetDetail, PriceChart, OpportunityCard, hooks, health, format |
 | `app/api/candles/route.ts`, `lib/market/chart-candles.ts` | Chart candles (validated, completed only) |
+| `app/api/holdings/route.ts` | Pinned holdings in spot + perps (holdings-only `runScan`) |
 | `app/api/carry/route.ts`, `lib/strategies/carry-live.ts`, `lib/strategies/novel.ts` | Funding-carry monitor; novel-rule research engine |
 | `lib/research/scanner-backtest.ts` | Frozen scanner backtest summary for the Research view |
 | `scripts/ui-measure.ts`, `scripts/ui-screens.ts` | UI performance measurement; screenshot generation |

@@ -7,6 +7,7 @@ import { getCarrySignal } from "@/lib/strategies/carry-live";
 
 (async () => {
   const now = Date.UTC(2026, 11, 19, 12);
+  let chartAnchor = 100;
   for (const market of ["spot", "futures", "combined"] as const) {
     const holdings = ["ZEREBROUSDT", "EVAAUSDT"];
     const { fetcher } = mockMarket({ symbols: 30, gateOnly: holdings }, now);
@@ -21,7 +22,15 @@ import { getCarrySignal } from "@/lib/strategies/carry-live";
       const entry = perp.price;
       Object.assign(perp, { direction: "SHORT", status: "WAITING_ENTRY", tier: "B", lifecycle: "WAITING_ENTRY", entryType: "LIMIT", entry, stopLoss: entry * 1.03, takeProfit1: entry * 0.94, riskRewardT1: 2, setup: { ...perp.setup, direction: "SHORT", blockers: [] } });
     }
+    if (market === "spot" && spot) chartAnchor = spot.price;
     writeFileSync(`tests/e2e/fixtures/scan-${market}.json`, JSON.stringify(body));
+  }
+  // Holdings in both markets (`/api/holdings`): real pipeline, holdings only.
+  {
+    const holdings = ["ZEREBROUSDT", "EVAAUSDT"];
+    const { fetcher } = mockMarket({ symbols: 30, gateOnly: holdings }, now);
+    const { body } = await runScan({ market: "combined", limit: 20, futuresProvider: "auto" }, { fetcher, now: () => now, holdings, holdingsOnly: true });
+    writeFileSync("tests/e2e/fixtures/holdings.json", JSON.stringify(body));
   }
   // Synthetic rising BTC series for the Extreme panel (UI fixture only).
   const DAY = 86_400_000;
@@ -48,6 +57,9 @@ import { getCarrySignal } from "@/lib/strategies/carry-live";
   writeFileSync("tests/e2e/fixtures/carry.json", JSON.stringify(await getCarrySignal(carryFetcher, at)));
   // Chart fixture: deterministic synthetic candles for UI tests only.
   const H = 3_600_000;
-  const candles = Array.from({ length: 120 }, (_, i) => { const o = 100 + Math.sin(i / 6) * 4 + i * 0.05; const c = o + Math.cos(i / 3) * 1.2; return [at - (120 - i) * H, o, Math.max(o, c) + 0.6, Math.min(o, c) - 0.6, c, 1000 + (i % 7) * 150]; });
+  // Scaled so the last close equals the spot fixture's LONG card price: plan lines then sit on the chart.
+  const raw = Array.from({ length: 120 }, (_, i) => { const o = 100 + Math.sin(i / 6) * 4 + i * 0.05; const c = o + Math.cos(i / 3) * 1.2; return [o, Math.max(o, c) + 0.6, Math.min(o, c) - 0.6, c]; });
+  const scale = chartAnchor / raw[raw.length - 1][3];
+  const candles = raw.map(([o, h, l, c], i) => [at - (120 - i) * H, o * scale, h * scale, l * scale, c * scale, 1000 + (i % 7) * 150]);
   writeFileSync("tests/e2e/fixtures/candles.json", JSON.stringify({ symbol: "FIXTUREUSDT", market: "spot", exchange: "BINANCE", interval: "1h", candles, gaps: 0, completedOnly: true, fetchedAt: new Date(at).toISOString() }));
 })();
