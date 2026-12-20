@@ -1,5 +1,11 @@
 # Changelog
 
+## 6.4.0 — 2026-12-20
+Added
+- Research: seven novel rules tested with fixed parameters and a pre-registered winner rule (`docs/research/NOVEL_STRATEGIES.md`). One passed (funding carry), economically tiny on holdout (+0.4%/yr).
+- `GET /api/carry` (`carry-1.0.0`): live funding-carry state for 25 perps plus frozen evidence and the failed-experiment list. Additive; no change to scan signals.
+- `backtest()` accepts an optional custom weight function (default behaviour unchanged).
+
 ## 6.3.0 — 2026-12-20
 Added
 - Extreme (`extreme-1.1.0`): pinned holdings get the same 100-day rule (spot hold/cash; perp long/short). Data: Binance spot daily, else Gate spot daily (completed candles only). Fails closed per holding; one failure never hides BTC or other holdings.

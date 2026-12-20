@@ -78,7 +78,7 @@ export function buildPanel(series: Record<string, DailyBar[]>): Panel {
 }
 
 /** Continuous valid closes ending at day d (inclusive). */
-function runLength(values: Float64Array, d: number, cap: number): number {
+export function runLength(values: Float64Array, d: number, cap: number): number {
   let n = 0;
   for (let i = d; i >= 0 && n < cap; i--) {
     if (!Number.isFinite(values[i])) break;
@@ -87,13 +87,13 @@ function runLength(values: Float64Array, d: number, cap: number): number {
   return n;
 }
 
-function mean(values: Float64Array, from: number, to: number): number {
+export function mean(values: Float64Array, from: number, to: number): number {
   let sum = 0;
   for (let i = from; i <= to; i++) sum += values[i];
   return sum / (to - from + 1);
 }
 
-function volatility(close: Float64Array, d: number, window = 30): number {
+export function volatility(close: Float64Array, d: number, window = 30): number {
   let sum = 0;
   let sq = 0;
   for (let i = d - window + 1; i <= d; i++) {
@@ -219,7 +219,10 @@ export interface BacktestResult {
  * Daily backtest. Decision at close d, trade at open d+1, hold open-to-open with weight drift.
  * A position whose next open is missing (delisting) exits at that day's close and is not re-entered until eligible.
  */
-export function backtest(panel: Panel, params: StrategyParams, costs: CostAssumptions, from: number, to: number): BacktestResult {
+/** Custom decision rule: target weights at the close of day d given current (drifted) holdings. */
+export type WeightFn = (panel: Panel, d: number, current: Map<number, number>) => Map<number, number>;
+
+export function backtest(panel: Panel, params: StrategyParams, costs: CostAssumptions, from: number, to: number, weightFn?: WeightFn): BacktestResult {
   const btcIndex = panel.symbols.indexOf("BTCUSDT");
   let holdings = new Map<number, number>();
   let equity = 1;
@@ -233,7 +236,7 @@ export function backtest(panel: Panel, params: StrategyParams, costs: CostAssump
     // Decide at close d.
     let cost = 0;
     if (sinceRebalance >= params.rebalanceDays) {
-      const target = targetWeights(panel, d, params, btcIndex);
+      const target = weightFn ? weightFn(panel, d, holdings) : targetWeights(panel, d, params, btcIndex);
       const keys = new Set([...holdings.keys(), ...target.keys()]);
       let turnover = 0;
       for (const key of keys) {

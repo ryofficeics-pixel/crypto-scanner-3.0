@@ -30,3 +30,6 @@ Backward compatibility: v5 fields kept (`symbolCount`, `candidateCount`, `failur
 
 ## `GET /api/extreme` (6.2.0)
 200: `{ version, asOf, btcClose, sma100, distancePct, spot{state LONG|CASH, since, daysInState}, perp{state LONG|SHORT, since, daysInState}, recentSwitches[], nextDecision, evidence, holdings[] }`. `holdings[]` (6.3.0): `{ symbol, ok: true, venue BINANCE|GATE, asOf, close, sma100, distancePct, spot, perp, recentSwitches, nextDecision, history|null }` or `{ symbol, ok: false, error }` (stale/gapped/short/unavailable, per holding). `history` = in-sample replay `{ days, from, ruleReturn, ruleMaxDrawdown, holdReturn, holdMaxDrawdown, tradeCost }`; unvalidated, informational. 502 `{ error }` when BTC daily data is stale (> 2 days), gapped or shorter than 102 days. 429 when rate limited (20/min/instance).
+
+## `GET /api/carry` (6.4.0)
+200: `{ version, asOf, rows[{ symbol, ok, source BINANCE|GATE, on, since, lastDay, lastDayFunding, avg7d } | { symbol, ok:false, error }], picks[], evidence, failed[] }`. 502 `{ error }` when fewer than half of the 25 perps have valid funding. 429 rate limited. Funding is context for a market-neutral carry idea; it never creates a scan signal.
