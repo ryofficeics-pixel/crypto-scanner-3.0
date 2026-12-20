@@ -72,3 +72,27 @@ describe("extreme live signal", () => {
     expect(() => computeExtremeSignal(bars(up.slice(0, 50)), T0 + 50 * DAY)).toThrow(/Not enough/);
   });
 });
+
+describe("extreme holdings", () => {
+  it("applies the same rule per holding and fails closed per holding", async () => {
+    const now = T0 + 150 * DAY + 3_600_000;
+    const { computeTrendState, getHoldingTrends, parseGateDailyRow } = await import("@/lib/strategies/extreme-live");
+    expect(computeTrendState("XUSDT", bars(down), now).spot.state).toBe("CASH");
+    expect(computeTrendState("XUSDT", bars(down), now).perp.state).toBe("SHORT");
+    expect(() => computeTrendState("XUSDT", bars(down.slice(0, 50)), T0 + 50 * DAY)).toThrow(/Not enough/);
+    expect(parseGateDailyRow([String(T0 / 1000), "10", "2", "3", "1", "1.5", "5", "false"])).toBeNull();
+    expect(parseGateDailyRow([String(T0 / 1000), "10", "2", "3", "1", "1.5", "5", "true"])?.close).toBe(2);
+    const gateRows = bars(up).map((bar) => [String(bar.openTime / 1000), String(bar.quoteVolume), String(bar.close), String(bar.high), String(bar.low), String(bar.open), "1", "true"]);
+    const fetcher = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("binance")) return new Response(JSON.stringify({ code: -1121, msg: "Invalid symbol." }), { status: 400 });
+      if (url.includes("STALE_USDT")) return new Response(JSON.stringify(gateRows.slice(0, 120)), { status: 200 });
+      return new Response(JSON.stringify(gateRows), { status: 200 });
+    }) as typeof fetch;
+    const [ok, stale] = await getHoldingTrends(["GOODUSDT", "STALEUSDT"], fetcher, now);
+    expect(ok.ok && ok.venue === "GATE" && ok.spot.state === "LONG").toBe(true);
+    expect(ok.ok && ok.history?.tradeCost).toBe(0.0025);
+    expect(stale.ok).toBe(false);
+    if (!stale.ok) expect(stale.error).toMatch(/stale/);
+  });
+});

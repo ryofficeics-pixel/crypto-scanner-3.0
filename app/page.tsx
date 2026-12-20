@@ -288,6 +288,10 @@ interface ExtremeResponse {
   perp: { state: string; since: string; daysInState: number };
   recentSwitches: Array<{ date: string; state: string }>;
   nextDecision: string;
+  holdings?: Array<
+    | { symbol: string; ok: true; venue: string; asOf: string; close: number; sma100: number; distancePct: number; spot: { state: string; since: string; daysInState: number }; perp: { state: string; since: string; daysInState: number }; history: { days: number; from: string; ruleReturn: number; ruleMaxDrawdown: number; holdReturn: number; holdMaxDrawdown: number; tradeCost: number } | null }
+    | { symbol: string; ok: false; error: string }
+  >;
   evidence: { dataset: string; trials: { spot: number; perp: number }; periods: Record<"TRAIN" | "VALIDATION" | "HOLDOUT", string>; rows: Array<{ name: string; role: string } & Record<"TRAIN" | "VALIDATION" | "HOLDOUT", ExtremeStats>>; notes: string[] };
 }
 
@@ -322,6 +326,30 @@ function ExtremePanel() {
             {" "}Aggressive perp variant: <strong>{signal.perp.state}</strong> since {signal.perp.since}.
             {" "}Next decision at {formatTime(signal.nextDecision)}.
           </p>
+          {signal.holdings && signal.holdings.length > 0 && (
+            <div className="extreme-holdings" aria-label="Holdings under the Extreme rule">
+              <h3>Your holdings · same 100-day rule <span className="unvalidated-badge">Unvalidated</span></h3>
+              <div className="table-scroll">
+                <table className="evidence-table">
+                  <thead><tr><th>Holding</th><th>Spot rule</th><th>Perp variant</th><th>Close vs SMA100</th><th>In-sample replay: rule vs hold (MaxDD)</th></tr></thead>
+                  <tbody>
+                    {signal.holdings.map((item) => item.ok ? (
+                      <tr key={item.symbol}>
+                        <td>{item.symbol.replace(/USDT$/, "")} <span className="muted">· {item.venue === "GATE" ? "Gate spot" : "Binance spot"}</span></td>
+                        <td><strong>{item.spot.state === "LONG" ? "Hold" : "Cash"}</strong> since {item.spot.since} ({item.spot.daysInState}d)</td>
+                        <td>{item.perp.state}</td>
+                        <td>{item.close.toPrecision(5)} vs {item.sma100.toPrecision(5)} ({item.distancePct >= 0 ? "+" : ""}{item.distancePct.toFixed(1)}%)</td>
+                        <td>{item.history ? `${pct(item.history.ruleReturn)} (−${(item.history.ruleMaxDrawdown * 100).toFixed(0)}%) vs ${pct(item.history.holdReturn)} (−${(item.history.holdMaxDrawdown * 100).toFixed(0)}%), ${item.history.days}d from ${item.history.from}` : "Too little history"}</td>
+                      </tr>
+                    ) : (
+                      <tr key={item.symbol}><td>{item.symbol.replace(/USDT$/, "")}</td><td colSpan={4} className="error-state">Unavailable: {item.error}. No state shown.</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="muted">The rule was selected and validated on BTC only. On these coins it is untested: short, thin histories; replay is in-sample with venue fee + slippage per side and is not evidence of future results.</p>
+            </div>
+          )}
           <details>
             <summary>Why this strategy (research evidence, {signal.evidence.trials.spot + signal.evidence.trials.perp} configurations tested)</summary>
             <div className="table-scroll">

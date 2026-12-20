@@ -134,8 +134,13 @@ test("Extreme strategy panel shows the labelled BTC trend signal and research ev
   await expect(panel).toBeVisible();
   await expect(panel.locator(".extreme-label")).toHaveText("EXTREME");
   await expect(panel.locator(".extreme-state")).toHaveText("Hold BTC");
+  const holdings = panel.getByLabel("Holdings under the Extreme rule");
+  await expect(holdings).toContainText("Unvalidated");
+  await expect(holdings.getByRole("row", { name: /ZEREBRO/ })).toContainText("Cash");
+  await expect(holdings.getByRole("row", { name: /ZEREBRO/ })).toContainText("Gate spot");
+  await expect(holdings.getByRole("row", { name: /EVAA/ })).toContainText("Unavailable: EVAAUSDT daily data is stale");
   await panel.getByText(/Why this strategy/).click();
-  await expect(panel.getByRole("table")).toContainText("Search winner (rejected)");
+  await expect(panel.locator("details").getByRole("table")).toContainText("Search winner (rejected)");
   await expect(panel).toContainText("not financial advice");
 });
 

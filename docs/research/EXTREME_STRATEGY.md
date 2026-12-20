@@ -47,6 +47,11 @@ Torture tests (`research/strategies/torture.ts`):
 - Positive Sharpe in all three periods. Neighbouring lookbacks are all positive on holdout.
 - One parameter, about 12 trades/yr, low cost sensitivity.
 
+## Holdings (6.3.0, unvalidated)
+- Pinned holdings (`HOLDINGS`, default ZEREBRO, EVAA) get the same SMA100 rule; nothing re-tuned per coin.
+- Source: Binance spot daily, else Gate spot daily. ZEREBRO ~750 days, EVAA ~445 days of history.
+- In-sample replay at 2026-12-20 (Gate, 0.25%/side): ZEREBRO rule −77% (MaxDD 87%) vs hold −19% (MaxDD 92%); EVAA rule −82% (MaxDD 97%) vs hold −42% (MaxDD 97%). The rule **underperformed** holding on both: thin, gap-prone small caps whipsaw a 100-day filter. Shown in the UI as-is; treat holding states as context, not edge.
+
 ## Limitations (read before use)
 - Holdout Sharpe 0.55 over ~2.5 years is modest; a confidence interval would include zero edge.
 - Final choice between families was made after seeing holdout results of the protocol pick: mild selection bias.

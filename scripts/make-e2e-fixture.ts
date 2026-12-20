@@ -2,7 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { runScan } from "@/lib/scan/run-scan";
 import { mockMarket } from "../tests/mock-market";
-import { computeExtremeSignal } from "@/lib/strategies/extreme-live";
+import { computeExtremeSignal, computeTrendState, holdingHistory } from "@/lib/strategies/extreme-live";
 
 (async () => {
   const now = Date.UTC(2026, 11, 19, 12);
@@ -26,5 +26,13 @@ import { computeExtremeSignal } from "@/lib/strategies/extreme-live";
   const DAY = 86_400_000;
   const start = now - 150 * DAY - (now % DAY);
   const bars = Array.from({ length: 150 }, (_, i) => ({ openTime: start + i * DAY, open: 40_000 + i * 100, high: 40_200 + i * 100, low: 39_900 + i * 100, close: 40_100 + i * 100, quoteVolume: 1e9 }));
-  writeFileSync("tests/e2e/fixtures/extreme.json", JSON.stringify(computeExtremeSignal(bars, start + 150 * DAY + 3_600_000)));
+  const at = start + 150 * DAY + 3_600_000;
+  const signal = computeExtremeSignal(bars, at);
+  // Synthetic falling holding (Gate spot) plus one that fails closed.
+  const fall = Array.from({ length: 150 }, (_, i) => ({ openTime: start + i * DAY, open: 1 - i * 0.004, high: 1.01 - i * 0.004, low: 0.99 - i * 0.004 - 0.004, close: 1 - (i + 1) * 0.004, quoteVolume: 1e5 }));
+  signal.holdings = [
+    { symbol: "ZEREBROUSDT", ok: true, venue: "GATE", ...computeTrendState("ZEREBROUSDT", fall, at), history: holdingHistory("ZEREBROUSDT", fall, at, "GATE") },
+    { symbol: "EVAAUSDT", ok: false, error: "EVAAUSDT daily data is stale" },
+  ];
+  writeFileSync("tests/e2e/fixtures/extreme.json", JSON.stringify(signal));
 })();

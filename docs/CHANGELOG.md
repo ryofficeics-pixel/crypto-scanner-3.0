@@ -1,5 +1,11 @@
 # Changelog
 
+## 6.3.0 — 2026-12-20
+Added
+- Extreme (`extreme-1.1.0`): pinned holdings get the same 100-day rule (spot hold/cash; perp long/short). Data: Binance spot daily, else Gate spot daily (completed candles only). Fails closed per holding; one failure never hides BTC or other holdings.
+- Per-holding in-sample replay (rule vs buy & hold, venue fee + slippage 0.25%/side on Gate) shown as information only. Labelled **Unvalidated**: the rule was selected on BTC.
+- `/api/extreme` response gains `holdings[]` (additive). Signal rule for BTC unchanged.
+
 ## 6.2.0 — 2026-12-20
 Added
 - **Extreme** strategy panel (UI) and `GET /api/extreme`: BTC 100-day trend filter (spot long/cash; aggressive perp long/short variant). Fails closed (502) on stale, gapped or short BTC daily data.
