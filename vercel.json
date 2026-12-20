@@ -3,5 +3,8 @@
     "app/api/scan/route.ts": {
       "maxDuration": 60
     }
-  }
+  },
+  "regions": [
+    "hnd1"
+  ]
 }
