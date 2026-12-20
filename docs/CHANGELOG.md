@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.6.1 — 2026-12-20
+Fixed
+- UI: liquidity pool labels read "from swing highs/lows" instead of "above highs/below lows" (a pool can sit on either side of price after a break). Text only.
+
 ## 6.6.0 — 2026-12-20
 Added
 - `ScanResult.structure` (additive, optional): 4h confirmed pivots, latest BOS/CHoCH (level + time), nearest liquidity pools with sweep/reclaim state. Taken from the engine's existing computation; scores, setups, thresholds and `SIGNAL_VERSION` (v6.0.0) unchanged. Pinned holdings (ZEREBRO, EVAA) included.

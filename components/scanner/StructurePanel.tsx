@@ -15,7 +15,7 @@ const EVENT_TEXT: Record<Structure["event"], string> = {
 };
 const eventTone = (event: Structure["event"]) => (event.includes("BULLISH") ? "pos" : event.includes("BEARISH") ? "neg" : undefined);
 const trendTone = (trend: Structure["trend"]) => (trend === "up" ? "pos" : trend === "down" ? "neg" : undefined);
-const SIDE_TEXT = { buy_side: "Buy-side · above highs", sell_side: "Sell-side · below lows" } as const;
+const SIDE_TEXT = { buy_side: "Buy-side · from swing highs", sell_side: "Sell-side · from swing lows" } as const;
 
 function poolState(pool: Structure["liquidity"][number]) {
   if (pool.reclaimed) return <Tag tone="info">Swept + reclaimed {formatTime(pool.reclaimedTime)}</Tag>;

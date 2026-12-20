@@ -232,7 +232,7 @@ test("asset detail shows the engine's 4h structure: break, liquidity sweeps/recl
   const pools = dialog.getByRole("list", { name: "Liquidity pools" });
   await expect(pools).toContainText("Swept + reclaimed");
   await expect(pools).toContainText("Untouched");
-  await expect(pools).toContainText("Buy-side · above highs");
+  await expect(pools).toContainText("Buy-side · from swing highs");
   await expect(dialog.getByRole("list", { name: "Confirmed pivots" }).locator("li")).toHaveCount(2);
 });
 
