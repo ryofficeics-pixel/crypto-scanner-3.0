@@ -1,5 +1,15 @@
 # Changelog
 
+## 6.9.0 — 2026-12-20 · `SIGNAL_VERSION` v6.1.0
+Changed (signal semantics, pre-registered: docs/research/SIGNAL_RULES_V61.md)
+- Spot: LONG blocked when BTC's last completed daily close is at or below its 100-day SMA. An unavailable regime also blocks (fail closed).
+- USDT perps: `LIQUIDITY_SWEEP_REVERSAL`, the structure evidence from a sweep, and the sweep-based stop require a reclaim within the last 6 completed 4h bars, with price still above the swept level.
+- 4-year test (2022-12 → 2026-11, 10 majors): spot −0.383 → −0.330 %/trade, still negative. Perps −0.209 → −0.058 %/trade, CI [−0.199, +0.086], so no proven edge. Perp LSR share 90% → 7%. Spot LSR share is still 88%.
+Added
+- `/api/scan`: `btcRegime` and `sourceHealth.btcDaily` (additive).
+- `ScanOptions.rules` / `RunnerConfig.rules` (`V600_RULES` reproduces v6.0.0).
+- Research view: v6.1 experiment table.
+
 ## 6.8.0 — 2026-12-20
 Added
 - `GET /api/holdings` (additive): pinned holdings (ZEREBRO, EVAA) in spot and USDT perps via `runScan` holdings-only mode. Same engine, validation and per-symbol results as `/api/scan`.

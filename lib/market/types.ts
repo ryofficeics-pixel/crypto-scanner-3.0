@@ -42,6 +42,8 @@ export interface SourceHealth {
   futures?: SourceStatus;
   /** Gate USDT perpetual provider status when it was attempted. Added in schema 2. */
   gateFutures?: SourceStatus;
+  /** BTC daily candles for the spot BTC SMA100 gate (v6.1.0). Failed → spot signals are blocked. */
+  btcDaily?: SourceStatus;
 }
 
 export type MarketType = "SPOT" | "USDT_PERPETUAL";

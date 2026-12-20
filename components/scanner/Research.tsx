@@ -1,6 +1,6 @@
 "use client";
 
-import { SCANNER_BACKTESTS, SCANNER_BACKTEST_SIGNAL_VERSION, SCANNER_BACKTEST_VERDICT } from "@/lib/research/scanner-backtest";
+import { SCANNER_BACKTESTS, SCANNER_BACKTEST_SIGNAL_VERSION, SCANNER_BACKTEST_VERDICT, SIGNAL_RULES_V61_ROWS, SIGNAL_RULES_V61_VERDICT } from "@/lib/research/scanner-backtest";
 import { formatTime, frac, pct } from "./format";
 import type { JsonState } from "./hooks";
 import type { CarryResponse, ExtremeResponse } from "./types";
@@ -134,6 +134,20 @@ export function Research({ extreme, carry }: { extreme: JsonState<ExtremeRespons
           </details>
         ))}
         <p className="hint">Method: docs/research/BACKTEST_METHODOLOGY.md. Candles cannot reconstruct order-book queue position, exact spreads or the historical tradable universe.</p>
+      </Section>
+
+      <Section title="Signal rules v6.1 · 4-year test" id="rs-rules" className="span-2">
+        <Notice tone="warn">{SIGNAL_RULES_V61_VERDICT}</Notice>
+        <div className="table-wrap">
+          <table className="table">
+            <caption className="sr-only">v6.0.0 versus adopted v6.1.0 rules, net percent per trade</caption>
+            <thead><tr><th scope="col">Rules</th><th scope="col">Trades</th><th scope="col">Net/trade (95% CI)</th><th scope="col">Validation</th><th scope="col">Holdout</th><th scope="col">2× costs</th><th scope="col">LSR share</th></tr></thead>
+            <tbody>
+              {SIGNAL_RULES_V61_ROWS.map((row) => <tr key={`${row.market}-${row.variant}`}><th scope="row">{row.market} · {row.variant}{row.adopted ? " (live)" : ""}</th><td className="num">{row.trades}</td><td className="num">{pct(row.all, 3)} [{row.ci95[0]}, {row.ci95[1]}]</td><td className="num">{pct(row.validation, 3)}</td><td className="num">{pct(row.holdout, 3)} ({row.holdoutTrades})</td><td className="num">{pct(row.doubleCosts, 3)}</td><td className="num">{frac(row.lsrShare, 0, false)}</td></tr>)}
+            </tbody>
+          </table>
+        </div>
+        <p className="hint">Binance 2022-12 → 2026-11, 10 majors (survivorship bias), decisions every 12 h, 1h/4h built from 15m. Protocol: docs/research/SIGNAL_RULES_V61.md.</p>
       </Section>
 
       <Section title="Failed experiments" id="rs-failed" className="span-2">

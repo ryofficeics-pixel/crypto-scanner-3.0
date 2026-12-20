@@ -11,6 +11,7 @@ import { computeMarketContext, scanPerpetual, scanSymbol, SIGNAL_VERSION, type M
 import type { FundingRate } from "../futures";
 import { getNewListingAnnouncementsWithHealth, type ListingAnnouncement } from "../announcements";
 import { computeBreadth, type BreadthSnapshot } from "../analytics/breadth";
+import { getBtcRegime, type BtcRegime } from "../analytics/btc-regime";
 import { buildDerivativesContext, validateFuturesPrice } from "../signals/derivatives";
 import { mapWithConcurrency } from "./concurrency";
 
@@ -46,6 +47,8 @@ export interface ScanResponseBody {
   futuresProvider: string | null;
   announcements: ListingAnnouncement[];
   breadth: BreadthSnapshot | null;
+  /** BTC daily close vs SMA100 used by the spot gate (v6.1.0); null when not requested or unavailable. */
+  btcRegime?: BtcRegime | null;
   marketContext: { btc: MarketContext | null; eth: MarketContext | null };
   symbolCount: number;
   candidateCount: number;
@@ -233,12 +236,14 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
   if (provider) perpJobs.unshift(...futuresCandidates.map((candidate) => ({ candidate, ticker: futuresBySymbol.get(candidate.symbol)!, provider })));
 
   // Stage 2: metadata, cross-reference and market context.
-  const [gate, spotInstruments, btc, eth] = await Promise.all([
+  const [gate, spotInstruments, btc, eth, btcRegimeResult] = await Promise.all([
     wantSpot ? fetchGateTickers(fetcher) : Promise.resolve({ prices: new Map<string, number>(), health: notConfigured }),
     wantSpot ? getSpotInstruments(spotCandidates.map((candidate) => candidate.symbol), fetcher) : Promise.resolve({ instruments: new Map<string, Instrument>(), health: notConfigured }),
     getMultiTimeframeKlines("BTCUSDT", fetcher).catch(() => null),
     getMultiTimeframeKlines("ETHUSDT", fetcher).catch(() => null),
+    wantSpot ? getBtcRegime(fetcher, now()).then((value) => ({ value, error: value ? null : "BTC daily history short, gapped or stale" }), (error) => ({ value: null, error: errorMessage(error) })) : Promise.resolve({ value: null, error: null }),
   ]);
+  const btcRegime = btcRegimeResult.value;
   const contexts = btc ? { LONG: computeMarketContext(btc, "LONG"), SHORT: computeMarketContext(btc, "SHORT") } : { LONG: undefined, SHORT: undefined };
   const ethContext = eth ? computeMarketContext(eth, "LONG") : null;
   const benchmark = btc ? { symbol: "BTCUSDT", ...btc } : null;
@@ -303,6 +308,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
         marketContext: contexts.LONG,
         side: "LONG",
         marketType: "SPOT",
+        btcRegime,
         instrument: snapshot.instrument,
         benchmark,
         takerFeeRate: snapshot.takerFeeRate,
@@ -330,6 +336,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
         marketContext: contexts.LONG,
         side: "LONG",
         marketType: "SPOT",
+        btcRegime,
         instrument: spotInstruments.instruments.get(candidate.symbol) ?? unknownSpotInstrument(candidate.symbol),
         benchmark,
         now: now(),
@@ -371,6 +378,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
       spreadBook: { bid: ticker.bid, ask: ticker.ask },
       fundingRate: ticker.fundingRate,
       fundingIntervalHours: ticker.fundingIntervalHours,
+      btcRegime,
       now: now(),
     });
     if (result && derivatives.lastMarkDivergencePct !== null && Math.abs(derivatives.lastMarkDivergencePct) > 0.5) {
@@ -410,6 +418,9 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
     spotInstruments: spotInstruments.health,
     futures: futuresHealth,
     gateFutures: futuresSelection.attempts.GATE ?? { state: "not_configured", detail: futuresSelection.provider?.exchange === "BINANCE" ? "not needed: Binance USD-M available" : undefined },
+    btcDaily: !wantSpot ? { state: "not_configured", detail: "only used by the spot BTC gate" }
+      : btcRegime ? { state: "ok", detail: `BTC ${btcRegime.aboveSma100 ? "above" : "below"} 100-day average` }
+        : { state: "failed", detail: `${btcRegimeResult.error ?? "unavailable"}; spot signals blocked (fail closed)` },
   };
 
   return {
@@ -425,6 +436,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
       deepScanCount: jobs.length,
       successfulScanCount: results.length,
       failedScanCount: failures.length,
+      btcRegime,
       sourceHealth,
       futuresProvider: provider?.label ?? null,
       announcements: announcements.announcements,

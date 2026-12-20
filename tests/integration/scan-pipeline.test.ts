@@ -7,6 +7,18 @@ import { mockMarket } from "../mock-market";
 const spot = { market: "spot" as const, limit: 25, futuresProvider: "auto" as const };
 
 describe("scan pipeline with mocked providers", () => {
+  it("reports the BTC daily regime and blocks spot longs when it is unavailable (fail closed)", async () => {
+    const ok = (await runScan(spot, { fetcher: mockMarket().fetcher })).body as ScanResponseBody;
+    expect(ok.sourceHealth.btcDaily?.state).toBe("ok");
+    expect(ok.btcRegime).not.toBeNull();
+    const failed = (await runScan(spot, { fetcher: mockMarket({ fail: { "interval=1d": 503 } }).fetcher })).body as ScanResponseBody;
+    expect(failed.sourceHealth.btcDaily?.state).toBe("failed");
+    expect(failed.btcRegime).toBeNull();
+    const spotResults = failed.results.filter((r) => r.marketType === "SPOT" && r.setup.type !== "NO_VALID_SETUP");
+    for (const r of spotResults) expect(r.setup.blockers.join(" ")).toMatch(/BTC daily regime unavailable/);
+    expect(failed.results.some((r) => r.marketType === "SPOT" && r.status === "READY")).toBe(false);
+  });
+
   it("returns a schema-2 spot response with bounded concurrency and request accounting", async () => {
     const { fetcher, stats } = mockMarket({ delayMs: 2 });
     const { status, body } = await runScan(spot, { fetcher });

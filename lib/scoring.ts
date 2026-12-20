@@ -3,6 +3,7 @@ import { KLINES_LIMIT } from "./binance";
 import { computeIndicators, type IndicatorSnapshot } from "./indicators";
 import { computeZigZag, detectStructure, type Pivot, type StructureSnapshot } from "./zigzag";
 import { summarizeStructure, type StructureSummary } from "./structure-summary";
+import type { BtcRegime } from "./analytics/btc-regime";
 import { findFairValueGaps, findLiquidityZones, findOrderBlocks, type LiquidityZone } from "./smc";
 import { detectPattern, type PatternResult } from "./patterns";
 import type { FundingRate } from "./futures";
@@ -18,7 +19,7 @@ import type { DerivativesContext } from "./signals/derivatives";
  * tier capped at B), evidence detail/coverage, cost model and net R:R, plan validation, and a below-neutral
  * value for missing BTC context. LONG evidence formulas, weights and tier thresholds are unchanged from v5.0.0.
  */
-export const SIGNAL_VERSION = "v6.0.0";
+export const SIGNAL_VERSION = "v6.1.0";
 export type Tier = "S" | "A" | "B" | "NONE";
 export type SetupType = "TREND_PULLBACK" | "BREAKOUT_CONTINUATION" | "LIQUIDITY_SWEEP_REVERSAL" | "MEAN_REVERSION" | "EARLY_MOMENTUM" | "VOLATILITY_EXPANSION" | "NEW_LISTING" | "NO_VALID_SETUP";
 export type SignalDirection = "LONG" | "SHORT" | "NEUTRAL";
@@ -180,7 +181,30 @@ export interface ScanOptions {
   now?: number;
   /** Research-only ablation: families whose weight is removed and remaining weights renormalized. */
   ablate?: Array<keyof EvidenceFamilies>;
+  /** Signal rule set; defaults to defaultRules(marketType). Research passes explicit rules to compare versions. */
+  rules?: Partial<SignalRules>;
+  /** BTC daily close vs SMA100 at decision time (`lib/analytics/btc-regime.ts`); null/undefined = unavailable. */
+  btcRegime?: BtcRegime | null;
 }
+
+/** Versioned signal rules. Production uses defaultRules(marketType); research compares rule sets on identical data. */
+export interface SignalRules {
+  /** LIQUIDITY_SWEEP_REVERSAL needs a sell-side sweep reclaimed within the last N 4h candles with price still above it. null = any time in the window (v6.0.0). */
+  lsrRecencyBars: number | null;
+  /** Direction gate: LONG only when BTC daily close > SMA100, SHORT only when below; unavailable regime blocks. */
+  btcRegimeGate: boolean;
+}
+export const V600_RULES: SignalRules = { lsrRecencyBars: null, btcRegimeGate: false };
+/**
+ * v6.1.0 production rules, adopted per market by the pre-registered test in docs/research/SIGNAL_RULES_V61.md:
+ * spot passed only H2 (BTC gate); perps passed H1, H2 and H1+H2, H1 selected on VALIDATION. Expectancy remains
+ * negative on spot and not significantly different from zero on perps.
+ */
+export const V610_RULES: Record<MarketType, SignalRules> = {
+  SPOT: { lsrRecencyBars: null, btcRegimeGate: true },
+  USDT_PERPETUAL: { lsrRecencyBars: 6, btcRegimeGate: false },
+};
+export const defaultRules = (marketType: MarketType): SignalRules => V610_RULES[marketType];
 
 const NEUTRAL_CONTEXT: MarketContext = {
   riskMode: "NEUTRAL",
@@ -545,6 +569,13 @@ export function scanSymbol(
   const pivots4h = computeZigZag(h4, 2.5);
   const structure = detectStructure(h4, pivots4h, "close");
   const zones = findLiquidityZones(pivots4h, h4);
+  const rules: SignalRules = { ...defaultRules(marketType), ...options.rules };
+  // Rule lsrRecencyBars: an old sweep is history, not a reversal now. Only scoring sees the filtered zones.
+  const scoringZones = rules.lsrRecencyBars === null ? zones : zones.map((zone) => {
+    if (zone.type !== "sell_side" || !zone.swept || !zone.reclaimed) return zone;
+    const fresh = (zone.reclaimedIndex ?? -1) >= h4.length - rules.lsrRecencyBars! && price > zone.level;
+    return fresh ? zone : { ...zone, swept: false, reclaimed: false, sweptIndex: undefined, reclaimedIndex: undefined };
+  });
   const pattern4h = detectPattern(pivots4h, h4, { recentVolumes: h4.slice(-20).map((candle) => candle.volume), volumeAvg20: ind4h.volumeAvg20 ?? 0 });
   const pattern1h = detectPattern(pivots1h, h1, { recentVolumes: h1.slice(-20).map((candle) => candle.volume), volumeAvg20: ind1h.volumeAvg20 ?? 0 });
   const pattern = pattern4h.type !== "none" ? pattern4h : pattern1h;
@@ -554,10 +585,10 @@ export function scanSymbol(
   const isNewListing = listingAgeHours !== null && listingAgeHours <= 48;
   const listingCandles = original.m15.length < KLINES_LIMIT ? original.m15 : original.h1.length < KLINES_LIMIT ? original.h1 : original.h4;
   const exit = detectExitLiquidity(isNewListing, listingCandles);
-  const evidence = evidenceScores(ind15, ind1h, ind4h, structure, zones, pattern, funding, context);
+  const evidence = evidenceScores(ind15, ind1h, ind4h, structure, scoringZones, pattern, funding, context);
   const statuses = evidenceStatus(ind15, ind1h, ind4h, funding, context);
   const historyReady = m15.length >= 50 && h1.length >= 50 && h4.length >= 50;
-  let type = classifySetup(evidence, regime, structure, zones, isNewListing, historyReady, volatility);
+  let type = classifySetup(evidence, regime, structure, scoringZones, isNewListing, historyReady, volatility);
   const blockers: string[] = [];
   const warnings: string[] = [];
   const against = short ? "bullish" : "bearish";
@@ -568,6 +599,12 @@ export function scanSymbol(
   const coreFamilies: Array<keyof EvidenceFamilies> = ["structure", "trend", "momentum", "participation", "meanReversion"];
   const coreMissing = coreFamilies.filter((family) => statuses[family].status === "MISSING");
   if (coreMissing.length >= 2) blockers.push(`Insufficient evidence coverage: ${coreMissing.join(", ")} missing`);
+  if (rules.btcRegimeGate) {
+    const btcRegime = options.btcRegime ?? null;
+    if (!btcRegime) blockers.push("BTC daily regime unavailable: direction gate cannot confirm");
+    else if (!short && !btcRegime.aboveSma100) blockers.push("BTC daily close is below its 100-day average: longs blocked");
+    else if (short && btcRegime.aboveSma100) blockers.push("BTC daily close is above its 100-day average: shorts blocked");
+  }
   if (marketType === "SPOT" && (validation.priceValidationStatus === "GATE_UNAVAILABLE" || validation.priceValidationStatus === "BINANCE_ONLY" || validation.priceValidationStatus === "GATE_ONLY")) warnings.push("Cross-exchange price validation is unavailable");
   if (context.riskMode === "RISK_OFF" && symbol !== "BTCUSDT") warnings.push(`BTC context is risk-off for altcoin ${sideLabel}`);
   if (context.available === false) warnings.push("BTC market context unavailable; context family scored below neutral");
@@ -579,7 +616,7 @@ export function scanSymbol(
   let score = qualityScore(type, evidence, regime, context, options.ablate);
   if (blockers.length > 0) score = Math.min(score, 49);
   const atr = ind1h.atr && ind1h.atr > 0 ? ind1h.atr : price * 0.02;
-  const viewPlan = buildTradePlan(type, price, atr, pivots4h, zones, h4);
+  const viewPlan = buildTradePlan(type, price, atr, pivots4h, scoringZones, h4);
   const mapBack = (value: number) => (short ? 1 / value : value);
   const entry = mapBack(viewPlan.entry);
   const stopLoss = mapBack(viewPlan.stopLoss);

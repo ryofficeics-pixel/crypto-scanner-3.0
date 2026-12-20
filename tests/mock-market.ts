@@ -41,7 +41,7 @@ export function mockMarket(options: MockOptions = {}, now = Date.now()) {
       if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
       for (const [key, status] of Object.entries(options.fail ?? {})) if (url.includes(key)) return new Response("{}", { status });
       if (options.malformed && url.includes(options.malformed)) return new Response("not json", { status: 200 });
-      const intervalMs = url.includes("interval=15m") ? 900_000 : url.includes("interval=4h") ? 4 * HOUR : HOUR;
+      const intervalMs = url.includes("interval=15m") ? 900_000 : url.includes("interval=4h") ? 4 * HOUR : url.includes("interval=1d") ? 24 * HOUR : HOUR;
       if (url.includes("/api/v3/ticker/24hr")) return Response.json(symbols.map((symbol, i) => ({ symbol, lastPrice: String(makeCandles(251, 50 + i, 0.0004, 0.012).at(-1)!.close), quoteVolume: String(5e8 / (i + 1)), priceChangePercent: String((i % 7) - 3) })));
       if (url.includes("/api/v3/ticker?")) return Response.json(symbols.map((symbol, i) => ({ symbol, priceChangePercent: String((i % 5) - 2) })));
       if (url.includes("/api/v3/exchangeInfo")) return Response.json({ symbols: symbols.map((symbol) => ({ symbol, status: "TRADING", baseAsset: symbol.replace("USDT", ""), quoteAsset: "USDT", filters: [] })) });

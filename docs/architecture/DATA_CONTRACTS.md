@@ -6,7 +6,8 @@ Params: `market` = `spot` (default) | `futures` | `combined`; `limit` 20–100 p
 Status: 200 ok (possibly degraded) · 400 bad params · 429 rate limited · 502 required source failed · 500 unexpected (generic body).
 
 Body (`ScanResponseBody`, `schemaVersion: 2`, `signalVersion: "v6.0.0"`):
-`market, scannedAt, durationMs, candidateUniverseCount, futuresUniverseCount, deepScanCount, successfulScanCount, failedScanCount, sourceHealth, futuresProvider, announcements, breadth, marketContext{btc,eth}, symbolCount, candidateCount, failures[], failureDetails[{symbol,marketType,category,message}], funnel{spot,futures}, requestStats{total,retries,bySource,budget}, results[]`.
+`market, scannedAt, durationMs, candidateUniverseCount, futuresUniverseCount, deepScanCount, successfulScanCount, failedScanCount, sourceHealth, futuresProvider, announcements, breadth, marketContext{btc,eth}, symbolCount, candidateCount, failures[], failureDetails[{symbol,marketType,category,message}], funnel{spot,futures}, requestStats{total,retries,bySource,budget}, btcRegime{aboveSma100,close,sma100,asOf}|null, results[]`.
+- `btcRegime` (v6.9.0, additive): BTC daily close vs 100-day SMA from completed days; `null` when unavailable or when spot is not scanned. `sourceHealth.btcDaily`: `ok` / `failed` (spot signals blocked, fail closed) / `not_configured` (futures only).
 
 Backward compatibility: v5 fields kept (`symbolCount`, `candidateCount`, `failures`, `results[].qualityScore/tier/setup/plan`). Additive only.
 

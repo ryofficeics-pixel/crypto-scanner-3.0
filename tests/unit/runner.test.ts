@@ -48,7 +48,9 @@ describe("point-in-time research helpers", () => {
 describe("runner", () => {
   it("produces identical decisions when future data is altered (no lookahead)", () => {
     const base = dataset(70);
-    const decisionsBase = generateDecisions(base, config);
+    // Gate needs >=100 days of BTC daily history; this test checks lookahead only.
+    const noGate: RunnerConfig = { ...config, rules: { btcRegimeGate: false } };
+    const decisionsBase = generateDecisions(base, noGate);
     const cutoff = base.start + 60 * 86_400_000;
     const altered = dataset(70);
     for (const item of altered.series.values()) {
@@ -56,7 +58,7 @@ describe("runner", () => {
         item[key] = item[key].map((candle) => (candle.openTime > cutoff ? { ...candle, close: candle.close * 3, high: candle.high * 3, open: candle.open * 3, low: candle.low * 3 } : candle));
       }
     }
-    const decisionsAltered = generateDecisions(altered, config);
+    const decisionsAltered = generateDecisions(altered, noGate);
     const before = (list: typeof decisionsBase) => list.filter((d) => d.time < cutoff).map((d) => `${d.time}|${d.symbol}|${d.result.setup.type}|${d.result.entry}`);
     expect(before(decisionsBase).length).toBeGreaterThan(0);
     expect(before(decisionsAltered)).toEqual(before(decisionsBase));

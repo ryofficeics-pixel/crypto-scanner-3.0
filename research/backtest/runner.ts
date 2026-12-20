@@ -1,6 +1,7 @@
 import { EMA } from "technicalindicators";
 import { rankCandidates } from "@/lib/market/candidates";
-import { computeMarketContext, scanPerpetual, scanSymbol, type EvidenceFamilies, type ScanResult } from "@/lib/scoring";
+import { computeMarketContext, scanPerpetual, scanSymbol, type EvidenceFamilies, type ScanResult, type SignalRules } from "@/lib/scoring";
+import { btcRegimeFromDaily, dailyFromIntraday } from "@/lib/analytics/btc-regime";
 import { toFundingSignal } from "@/lib/scan/run-scan";
 import { atrSeries } from "@/lib/analytics/volatility";
 import type { MarketTicker } from "@/lib/market/types";
@@ -23,6 +24,8 @@ export interface RunnerConfig {
   /** Fraction boundaries for TRAIN / VALIDATION / TEST (holdout). */
   splits: { train: number; validation: number };
   folds: number;
+  /** Signal rule set under test; omitted = production defaultRules(marketType). */
+  rules?: Partial<SignalRules>;
 }
 
 export interface VariantReport {
@@ -61,6 +64,8 @@ export function generateDecisions(dataset: Dataset, config: RunnerConfig, ablate
   const stepMs = config.stepHours * 3_600_000;
   const firstSignalTime = dataset.start + config.warmupDays * 86_400_000;
   const btc = dataset.series.get("BTCUSDT") ?? null;
+  // BTC daily candles from completed 1h candles (complete UTC days only), for the point-in-time regime gate.
+  const btcDaily = btc ? dailyFromIntraday(btc.h1, 3_600_000) : [];
   for (let time = firstSignalTime; time <= dataset.end; time += stepMs) {
     const available: Array<{ ticker: MarketTicker; symbol: string }> = [];
     for (const [symbol, series] of dataset.series) {
@@ -72,6 +77,7 @@ export function generateDecisions(dataset: Dataset, config: RunnerConfig, ablate
     const btcWindow = btc ? { h1: windowAt(btc.h1, time), h4: windowAt(btc.h4, time) } : null;
     const btcReady = btcWindow && btcWindow.h1.length >= 20 && btcWindow.h4.length >= 20 ? btcWindow : null;
     const benchmark = btc && btcReady ? { symbol: "BTCUSDT", m15: windowAt(btc.m15, time), ...btcReady } : null;
+    const btcRegime = btcRegimeFromDaily(btcDaily, time);
     for (const candidate of selected) {
       const series = dataset.series.get(candidate.symbol)!;
       const slices = { m15: windowAt(series.m15, time), h1: windowAt(series.h1, time), h4: windowAt(series.h4, time) };
@@ -92,7 +98,7 @@ export function generateDecisions(dataset: Dataset, config: RunnerConfig, ablate
       };
       let result: ScanResult | null;
       if (dataset.marketType === "SPOT") {
-        result = scanSymbol(candidate.symbol, slices, meta, { side: "LONG", marketType: "SPOT", marketContext: btcReady ? computeMarketContext(btcReady, "LONG") : undefined, benchmark, now: time, ablate });
+        result = scanSymbol(candidate.symbol, slices, meta, { side: "LONG", marketType: "SPOT", marketContext: btcReady ? computeMarketContext(btcReady, "LONG") : undefined, benchmark, now: time, ablate, rules: config.rules, btcRegime });
       } else {
         const lastFunding = fundingAt(series.funding, time);
         const hours = interval(series.funding.filter((event) => event.time <= time));
@@ -105,6 +111,8 @@ export function generateDecisions(dataset: Dataset, config: RunnerConfig, ablate
           benchmark,
           now: time,
           ablate,
+          rules: config.rules,
+          btcRegime,
         });
       }
       if (!result || result.tier === "NONE" || result.direction === "NEUTRAL") continue;

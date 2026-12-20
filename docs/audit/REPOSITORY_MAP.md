@@ -16,7 +16,7 @@
 | `lib/market/http.ts` | Fetch with timeout/retry/Retry-After, error categories, per-scan telemetry + budget |
 | `lib/market/binance.ts`, `gate.ts`, `candidates.ts`, `types.ts` | Spot data, Gate cross-check, candidate funnel, shared contracts |
 | `lib/market/futures/*` | USDT-perpetual providers: Binance USD-M, Gate USDT; auto fallback |
-| `lib/analytics/*` | Volatility/liquidity, relative strength, breadth + regime |
+| `lib/analytics/*` | Volatility/liquidity, relative strength, breadth + regime; `btc-regime.ts` BTC daily vs SMA100 (spot gate) |
 | `lib/signals/costs.ts`, `derivatives.ts` | Cost model + net R:R; funding/basis/OI context; futures price validation |
 | `lib/scoring.ts` | Signal engine: evidence families, setup classification, plans, LONG/SHORT, perps both sides |
 | `lib/indicators.ts`, `smc.ts`, `zigzag.ts`, `patterns.ts`, `regime.ts` | Indicator + structure primitives (v5, unchanged semantics) |
@@ -24,6 +24,7 @@
 | `lib/binance.ts`, `lib/futures.ts`, `lib/price-validator.ts`, `lib/announcements.ts` | Legacy/compat modules (kept) |
 | `lib/strategies/extreme.ts`, `extreme-live.ts`, `app/api/extreme/route.ts` | Extreme strategy engine (shared with research), live signal, API |
 | `research/strategies/*` | Strategy search (pre-registered protocol) and torture tests |
+| `research/signals/rules-experiment.ts` | v6.1 rules experiment on bulk Binance data (docs/research/SIGNAL_RULES_V61.md) |
 | `research/backtest/*` | Data slicing, simulator, metrics, runner (walk-forward, stress, baselines, ablation) |
 | `scripts/backtest.ts` | Research CLI; artifacts → `research/artifacts/` (gitignored) |
 | `scripts/make-e2e-fixture.ts` | Regenerates synthetic E2E fixtures |

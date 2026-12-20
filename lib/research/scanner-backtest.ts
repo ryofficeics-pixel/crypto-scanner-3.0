@@ -75,3 +75,13 @@ export const SCANNER_BACKTESTS: ScannerBacktest[] = [
 ];
 
 export const SCANNER_BACKTEST_VERDICT = "No evidence of positive net edge in either market. Spot 95% CI is entirely negative; perp holdout CI excludes zero (negative). Short windows, 10 symbols, survivorship-biased.";
+
+/** Pre-registered v6.1 rules experiment (docs/research/SIGNAL_RULES_V61.md). Net %/trade after costs; Binance 2022-12 → 2026-11, 10 majors, 12 h steps. */
+export interface RulesExperimentRow { market: "Spot" | "USDT perpetual"; variant: string; adopted: boolean; trades: number; all: number; ci95: [number, number]; validation: number; holdout: number; holdoutTrades: number; doubleCosts: number; lsrShare: number }
+export const SIGNAL_RULES_V61_ROWS: RulesExperimentRow[] = [
+  { market: "Spot", variant: "v6.0.0", adopted: false, trades: 1987, all: -0.383, ci95: [-0.496, -0.278], validation: -0.255, holdout: -0.321, holdoutTrades: 327, doubleCosts: -0.682, lsrShare: 0.9 },
+  { market: "Spot", variant: "BTC SMA100 gate", adopted: true, trades: 1236, all: -0.33, ci95: [-0.49, -0.172], validation: -0.119, holdout: -0.171, holdoutTrades: 177, doubleCosts: -0.63, lsrShare: 0.88 },
+  { market: "USDT perpetual", variant: "v6.0.0", adopted: false, trades: 3553, all: -0.209, ci95: [-0.29, -0.122], validation: -0.187, holdout: -0.072, holdoutTrades: 743, doubleCosts: -0.408, lsrShare: 0.9 },
+  { market: "USDT perpetual", variant: "LSR recency 6×4h", adopted: true, trades: 960, all: -0.058, ci95: [-0.199, 0.086], validation: -0.044, holdout: 0.185, holdoutTrades: 206, doubleCosts: -0.258, lsrShare: 0.07 },
+];
+export const SIGNAL_RULES_V61_VERDICT = "v6.1.0 rules lose less than v6.0.0 but show no positive edge: spot is negative in every split; perps' whole-period CI includes zero. Choosing H1 for perps among three passing variants was decided after seeing results (by validation, not holdout). Buy & hold returned +113% over the same period.";

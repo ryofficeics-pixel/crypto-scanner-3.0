@@ -1,6 +1,6 @@
 import type { ScanResponse, ScanMarket } from "./types";
 
-export const SOURCE_NAME: Record<string, string> = { binanceSpot: "Binance spot", futures: "Perpetuals", binanceFutures: "Binance USD-M", gateSpot: "Gate spot", spotInstruments: "Spot metadata", announcements: "Listings" };
+export const SOURCE_NAME: Record<string, string> = { binanceSpot: "Binance spot", futures: "Perpetuals", binanceFutures: "Binance USD-M", gateSpot: "Gate spot", spotInstruments: "Spot metadata", announcements: "Listings", btcDaily: "BTC daily regime" };
 
 export type HealthLevel = "ok" | "degraded" | "failed" | "loading";
 export interface Health { level: HealthLevel; label: string; reasons: string[] }
