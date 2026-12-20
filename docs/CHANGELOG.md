@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.1.1 — 2026-12-20
+Fixed
+- Production never used Binance USD-M: Vercel `iad1` (US) receives HTTP 451. Functions now run in `hnd1` (`vercel.json` `regions`). Perp holdings ZEREBRO/EVAA now come from Binance USD-M when available.
+
 ## 6.1.0 — 2026-12-20 (UI label 4.2)
 Added
 - Pinned holdings `ZEREBROUSDT`, `EVAAUSDT` (env `HOLDINGS` overrides; empty disables). Always deep-scanned in every requested market; bypass candidate selection only, never validation.

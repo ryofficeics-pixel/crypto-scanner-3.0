@@ -20,7 +20,7 @@ Severity: C critical, H high, M medium, L low. Status: FIXED / DOCUMENTED / OPEN
 ## Operational / research findings
 | # | Sev | Finding | Status |
 |---|---|---|---|
-| R1 | H | `fapi.binance.com` returns HTTP 451 from this environment (and likely US Vercel regions) | DOCUMENTED; auto fallback to Gate USDT perps; no retry on 451/418 |
+| R1 | H | `fapi.binance.com` returns HTTP 451 from this environment (and likely US Vercel regions) | FIXED 2026-12-20: functions pinned to `hnd1`; Gate fallback kept |
 | R2 | H | Spot backtest (365d, 10 majors): net −0.48%/trade, CI excludes 0, worse than buy-and-hold | DOCUMENTED (`docs/research/BACKTEST_METHODOLOGY.md`) |
 | R3 | H | Futures backtest (100d): net −0.13%/trade, holdout −0.56% (CI excludes 0); EMA-trend baseline +0.28% beats scanner | DOCUMENTED |
 | R4 | M | Classification concentration: ~89% of spot backtest signals and nearly all live results are LIQUIDITY_SWEEP_REVERSAL (pre-existing v5 behavior) | OPEN — thresholds not changed silently |

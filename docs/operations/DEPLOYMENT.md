@@ -15,7 +15,7 @@ Vercel
 - Framework: Next.js; `vercel.json` sets `app/api/scan/route.ts` `maxDuration: 60`.
 - Env (optional, non-secret): `FUTURES_PROVIDER=auto|binance|gate` (default `auto`); `HOLDINGS=ZEREBROUSDT,EVAAUSDT` (default; comma list, max 10, empty disables).
 - No secrets or keys required.
-- Region note: `fapi.binance.com` returns HTTP 451 from US regions → `auto` falls back to Gate. To use Binance USD-M, deploy to a permitted region and verify `sourceHealth.futures`.
+- Region: `vercel.json` pins functions to **`hnd1` (Tokyo)**. `fapi.binance.com` returns HTTP 451 to US regions (`iad1` production scans 2026-12-20 02:36Z and 03:40Z both failed `geo_restricted` → Gate fallback). Verified on preview in `hnd1`: 3/3 scans `futuresProvider: Binance USD-M`, 0.8–1.4 s. Do not move to a US region; `auto` still falls back to Gate if Binance fails.
 
 Post-deploy smoke
 ```
