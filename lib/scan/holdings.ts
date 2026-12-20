@@ -1,3 +1,5 @@
+import { isUsdtSymbol } from "../market/types";
+
 /**
  * Pinned holdings: always deep-scanned in every requested market, regardless of the liquidity funnel.
  * Analysis rules are unchanged; holdings only bypass candidate selection, never validation.
@@ -13,6 +15,6 @@ export function parseHoldings(raw: string | undefined = process.env.HOLDINGS): s
     .map((item) => item.trim().toUpperCase())
     .filter(Boolean)
     .map((item) => (item.endsWith("USDT") ? item : `${item}USDT`))
-    .filter((item) => /^[A-Z0-9]{2,24}USDT$/.test(item));
+    .filter((item) => isUsdtSymbol(item));
   return [...new Set(symbols)].slice(0, MAX_HOLDINGS);
 }

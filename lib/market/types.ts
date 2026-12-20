@@ -131,3 +131,7 @@ export interface MarketOverview {
   tickers: MarketTicker[];
   health: SourceStatus;
 }
+
+/** USDT-quoted symbol: 1–24 ASCII uppercase letters/digits as base (single-letter bases such as W, U are real listings). Non-ASCII names fail closed. */
+export const USDT_SYMBOL_RE = /^[A-Z0-9]{1,24}USDT$/;
+export const isUsdtSymbol = (symbol: string): boolean => USDT_SYMBOL_RE.test(symbol);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.7.1 — 2026-12-20
+Fixed
+- Symbol validation accepts single-letter ASCII bases (`WUSDT`, `UUSDT` were rejected). One shared rule `USDT_SYMBOL_RE` (`^[A-Z0-9]{1,24}USDT$`) for Binance spot, Gate spot, `/api/candles` and `HOLDINGS`. Non-ASCII symbols still fail closed.
+
 ## 6.7.0 — 2026-12-20
 Changed
 - Broader deep scan: `limit` 20–100 per market (was 20–35). Defaults 60 (spot/futures) and 40 per market for combined (was 25/20). Discovery universe, liquidity floor ($500k 24h), ranking, exploration slots and signal logic unchanged; `SIGNAL_VERSION` v6.0.0.

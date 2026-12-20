@@ -8,6 +8,7 @@ import { binanceUsdmProvider } from "./futures/binance-usdm";
 import { gateUsdtProvider, parseGateContract } from "./futures/gate-usdt";
 import { fetchJson, MarketDataError, type Fetcher } from "./http";
 import type { Candle, Instrument, KlineInterval } from "./types";
+import { isUsdtSymbol } from "./types";
 
 export type ChartMarket = "spot" | "futures";
 export type ChartExchange = "BINANCE" | "GATE";
@@ -22,7 +23,7 @@ export function parseChartRequest(params: URLSearchParams): ChartRequest {
   const exchange = (params.get("exchange") ?? "BINANCE").toUpperCase();
   const interval = params.get("interval") ?? "1h";
   const limit = Number(params.get("limit") ?? 200);
-  if (!/^[A-Z0-9]{2,24}USDT$/.test(symbol)) throw new MarketDataError("Invalid symbol", "Chart", "validation");
+  if (!isUsdtSymbol(symbol)) throw new MarketDataError("Invalid symbol", "Chart", "validation");
   if (market !== "spot" && market !== "futures") throw new MarketDataError("market must be spot or futures", "Chart", "validation");
   if (exchange !== "BINANCE" && exchange !== "GATE") throw new MarketDataError("exchange must be BINANCE or GATE", "Chart", "validation");
   if (!CHART_INTERVALS.includes(interval as KlineInterval)) throw new MarketDataError("interval must be 15m, 1h or 4h", "Chart", "validation");

@@ -1,6 +1,7 @@
 import { rankCandidates, type CandidateOptions } from "./candidates";
 import { errorCategory, errorMessage, fetchJson, type Fetcher } from "./http";
 import type { Candle, Instrument, KlineInterval, MarketOverview, MarketTicker, ScanCandidate, SourceStatus } from "./types";
+import { isUsdtSymbol } from "./types";
 
 const BASE_URL = "https://data-api.binance.vision";
 /**
@@ -176,7 +177,7 @@ export function countGaps(candles: Candle[], interval: KlineInterval): number {
 }
 
 export async function getKlines(symbol: string, interval: KlineInterval, limit = KLINES_LIMIT, fetcher: Fetcher = fetch): Promise<Candle[]> {
-  if (!/^[A-Z0-9]{2,24}USDT$/.test(symbol)) throw new Error(`Invalid symbol ${symbol}`);
+  if (!isUsdtSymbol(symbol)) throw new Error(`Invalid symbol ${symbol}`);
   const requested = Math.min(1_000, Math.max(1, limit + 1));
   const payload = await fetchJson(`${BASE_URL}/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${requested}`, {
     source: `Binance ${symbol} ${interval} klines`,

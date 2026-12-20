@@ -2,6 +2,7 @@ import { INTERVAL_MS, KLINES_LIMIT, sanitizeCandles } from "./binance";
 import { fetchJson, MarketDataError, type Fetcher } from "./http";
 import { finiteNumber, positiveNumber } from "./futures/types";
 import type { Candle, Instrument, KlineInterval } from "./types";
+import { isUsdtSymbol } from "./types";
 
 /**
  * Gate spot adapter, used only for pinned holdings that are not listed on Binance spot.
@@ -21,7 +22,7 @@ export interface GateSpotSnapshot {
 }
 
 export function toGatePair(symbol: string): string {
-  if (!/^[A-Z0-9]{2,24}USDT$/.test(symbol)) throw new MarketDataError(`Invalid symbol ${symbol}`, "Gate spot", "validation");
+  if (!isUsdtSymbol(symbol)) throw new MarketDataError(`Invalid symbol ${symbol}`, "Gate spot", "validation");
   return `${symbol.slice(0, -4)}_USDT`;
 }
 

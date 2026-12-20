@@ -73,3 +73,12 @@ describe("chart price precision", () => {
     expect(pricePrecision(NaN)).toBe(2);
   });
 });
+
+describe("USDT symbol validation", () => {
+  it("accepts single-letter ASCII bases and rejects non-ASCII or bare quote", async () => {
+    const { isUsdtSymbol } = await import("@/lib/market/types");
+    for (const ok of ["WUSDT", "UUSDT", "BTCUSDT", "1000PEPEUSDT"]) expect(isUsdtSymbol(ok), ok).toBe(true);
+    for (const bad of ["USDT", "牛来USDT", "btcusdt", "BTC-USDT", "BTCUSDC", `${"A".repeat(25)}USDT`]) expect(isUsdtSymbol(bad), bad).toBe(false);
+    expect(parseChartRequest(new URLSearchParams("symbol=WUSDT&market=spot&interval=1h")).symbol).toBe("WUSDT");
+  });
+});
