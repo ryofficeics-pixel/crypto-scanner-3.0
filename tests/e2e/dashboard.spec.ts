@@ -2,10 +2,12 @@ import { expect, test, type Page } from "@playwright/test";
 import spot from "./fixtures/scan-spot.json";
 import futures from "./fixtures/scan-futures.json";
 import combined from "./fixtures/scan-combined.json";
+import extreme from "./fixtures/extreme.json";
 
 const fixtures: Record<string, unknown> = { spot, futures, combined };
 
 async function mockScan(page: Page, override?: { status: number; body: unknown }) {
+  await page.route("**/api/extreme**", (route) => route.fulfill({ json: extreme }));
   await page.route("**/api/scan**", async (route) => {
     if (override) return route.fulfill({ status: override.status, json: override.body });
     const market = new URL(route.request().url()).searchParams.get("market") ?? "spot";
@@ -92,6 +94,8 @@ test("keyboard users can reach controls with visible focus", async ({ page }) =>
   const focused = page.locator(":focus");
   await expect(focused).toHaveText(/Run scan|Scanning/);
   await page.keyboard.press("Tab");
+  await expect(page.locator(":focus")).toHaveText(/Why this strategy/);
+  await page.keyboard.press("Tab");
   await expect(page.locator(":focus")).toHaveText("Spot");
   const outline = await page.locator(":focus").evaluate((element) => getComputedStyle(element).outlineStyle);
   expect(outline).not.toBe("none");
@@ -121,4 +125,23 @@ test("title shows version 4.2 and pinned holdings are badged and filterable", as
   expect(total).toBeGreaterThan(0);
   expect(await page.locator(".result-card .holding-badge").count()).toBe(total);
   await expect(page.getByText("Spot · Gate").first()).toBeVisible();
+});
+
+test("Extreme strategy panel shows the labelled BTC trend signal and research evidence", async ({ page }) => {
+  await mockScan(page);
+  await page.goto("/");
+  const panel = page.getByRole("region", { name: /EXTREME/ });
+  await expect(panel).toBeVisible();
+  await expect(panel.locator(".extreme-label")).toHaveText("EXTREME");
+  await expect(panel.locator(".extreme-state")).toHaveText("Hold BTC");
+  await panel.getByText(/Why this strategy/).click();
+  await expect(panel.getByRole("table")).toContainText("Search winner (rejected)");
+  await expect(panel).toContainText("not financial advice");
+});
+
+test("Extreme panel fails closed when its data is unavailable", async ({ page }) => {
+  await mockScan(page);
+  await page.route("**/api/extreme**", (route) => route.fulfill({ status: 502, json: { error: "BTC daily data is stale" } }));
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: /EXTREME/ })).toContainText("Extreme signal unavailable: BTC daily data is stale");
 });

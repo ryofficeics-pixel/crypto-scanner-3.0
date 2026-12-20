@@ -1,5 +1,11 @@
 # Changelog
 
+## 6.2.0 — 2026-12-20
+Added
+- **Extreme** strategy panel (UI) and `GET /api/extreme`: BTC 100-day trend filter (spot long/cash; aggressive perp long/short variant). Fails closed (502) on stale, gapped or short BTC daily data.
+- Portfolio strategy engine `lib/strategies/extreme.ts` shared by research and production; research search and torture scripts in `research/strategies/`.
+- Evidence: `docs/research/EXTREME_STRATEGY.md`. 7,611 configurations tested; the in-sample momentum winner failed holdout and was rejected.
+
 ## 6.1.1 — 2026-12-20
 Fixed
 - Production never used Binance USD-M: Vercel `iad1` (US) receives HTTP 451. Functions now run in `hnd1` (`vercel.json` `regions`). Perp holdings ZEREBRO/EVAA now come from Binance USD-M when available.

@@ -9,6 +9,8 @@ Quick start
 npm ci
 npm run dev        # http://localhost:3000
 ```
+Extreme strategy: BTC 100-day trend filter (`/api/extreme`, evidence in `docs/research/EXTREME_STRATEGY.md`).
+
 Pinned holdings: ZEREBRO, EVAA (Gate spot + Gate USDT perps; env `HOLDINGS`).
 
 API: `GET /api/scan?market=spot|futures|combined&limit=20..35&futuresProvider=auto|binance|gate`

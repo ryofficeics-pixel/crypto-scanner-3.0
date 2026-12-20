@@ -27,3 +27,6 @@ Backward compatibility: v5 fields kept (`symbolCount`, `candidateCount`, `failur
 
 ## Research artifact
 `research/artifacts/<date>_<signalVersion>_<market>_<hash>.{json,md}`: commit, period, params, seed, per-series SHA-256, production variant + splits + folds, stress, baselines, ablations, limitations.
+
+## `GET /api/extreme` (6.2.0)
+200: `{ version, asOf, btcClose, sma100, distancePct, spot{state LONG|CASH, since, daysInState}, perp{state LONG|SHORT, since, daysInState}, recentSwitches[], nextDecision, evidence }`. 502 `{ error }` when BTC daily data is stale (> 2 days), gapped or shorter than 102 days. 429 when rate limited (20/min/instance).

@@ -2,6 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { runScan } from "@/lib/scan/run-scan";
 import { mockMarket } from "../tests/mock-market";
+import { computeExtremeSignal } from "@/lib/strategies/extreme-live";
 
 (async () => {
   const now = Date.UTC(2026, 11, 19, 12);
@@ -21,4 +22,9 @@ import { mockMarket } from "../tests/mock-market";
     }
     writeFileSync(`tests/e2e/fixtures/scan-${market}.json`, JSON.stringify(body));
   }
+  // Synthetic rising BTC series for the Extreme panel (UI fixture only).
+  const DAY = 86_400_000;
+  const start = now - 150 * DAY - (now % DAY);
+  const bars = Array.from({ length: 150 }, (_, i) => ({ openTime: start + i * DAY, open: 40_000 + i * 100, high: 40_200 + i * 100, low: 39_900 + i * 100, close: 40_100 + i * 100, quoteVolume: 1e9 }));
+  writeFileSync("tests/e2e/fixtures/extreme.json", JSON.stringify(computeExtremeSignal(bars, start + 150 * DAY + 3_600_000)));
 })();

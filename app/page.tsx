@@ -281,6 +281,73 @@ function LoadingState() {
   );
 }
 
+interface ExtremeStats { sharpe: number; cagr: number; maxDrawdown: number }
+interface ExtremeResponse {
+  version: string; asOf: string; btcClose: number; sma100: number; distancePct: number;
+  spot: { state: string; since: string; daysInState: number };
+  perp: { state: string; since: string; daysInState: number };
+  recentSwitches: Array<{ date: string; state: string }>;
+  nextDecision: string;
+  evidence: { dataset: string; trials: { spot: number; perp: number }; periods: Record<"TRAIN" | "VALIDATION" | "HOLDOUT", string>; rows: Array<{ name: string; role: string } & Record<"TRAIN" | "VALIDATION" | "HOLDOUT", ExtremeStats>>; notes: string[] };
+}
+
+function ExtremePanel() {
+  const [signal, setSignal] = useState<ExtremeResponse | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    fetch("/api/extreme", { cache: "no-store", signal: abort.signal })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error((payload as { error?: string }).error ?? `HTTP ${response.status}`);
+        setSignal(payload as ExtremeResponse);
+      })
+      .catch((cause) => { if (!abort.signal.aborted) setFailure(cause instanceof Error ? cause.message : "unavailable"); });
+    return () => abort.abort();
+  }, []);
+  const pct = (value: number) => `${value >= 0 ? "+" : ""}${(value * 100).toFixed(1)}%`;
+  return (
+    <section className="panel extreme-panel" aria-labelledby="extreme-heading">
+      <div className="extreme-head">
+        <h2 id="extreme-heading"><span className="extreme-label">EXTREME</span> BTC 100-day trend</h2>
+        {signal && <span className={`extreme-state extreme-${signal.spot.state.toLowerCase()}`}>{signal.spot.state === "LONG" ? "Hold BTC" : "Cash"}</span>}
+      </div>
+      {failure && <p className="error-state" role="status">Extreme signal unavailable: {failure}. No signal is shown without fresh BTC daily data.</p>}
+      {!signal && !failure && <p role="status">Loading daily BTC data…</p>}
+      {signal && (
+        <>
+          <p>
+            Daily close {formatTime(signal.asOf)}: BTC {signal.btcClose.toLocaleString("en-US", { maximumFractionDigits: 0 })} vs 100-day average {signal.sma100.toLocaleString("en-US", { maximumFractionDigits: 0 })} ({signal.distancePct >= 0 ? "+" : ""}{signal.distancePct.toFixed(1)}%).
+            {" "}Spot rule: <strong>{signal.spot.state}</strong> since {signal.spot.since} ({signal.spot.daysInState} days).
+            {" "}Aggressive perp variant: <strong>{signal.perp.state}</strong> since {signal.perp.since}.
+            {" "}Next decision at {formatTime(signal.nextDecision)}.
+          </p>
+          <details>
+            <summary>Why this strategy (research evidence, {signal.evidence.trials.spot + signal.evidence.trials.perp} configurations tested)</summary>
+            <div className="table-scroll">
+              <table className="evidence-table">
+                <thead><tr><th>Strategy</th><th>Train Sharpe / CAGR / MaxDD</th><th>Validation</th><th>Holdout (unseen)</th></tr></thead>
+                <tbody>
+                  {signal.evidence.rows.map((row) => (
+                    <tr key={row.name} className={`extreme-row-${row.role}`}>
+                      <td>{row.name}</td>
+                      {(["TRAIN", "VALIDATION", "HOLDOUT"] as const).map((period) => <td key={period}>{row[period].sharpe.toFixed(2)} / {pct(row[period].cagr)} / −{(row[period].maxDrawdown * 100).toFixed(0)}%</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="muted">Periods: train {signal.evidence.periods.TRAIN}, validation {signal.evidence.periods.VALIDATION}, holdout {signal.evidence.periods.HOLDOUT}. {signal.evidence.dataset}.</p>
+            <ul>{signal.evidence.notes.map((note) => <li key={note}>{note}</li>)}</ul>
+            {signal.recentSwitches.length > 0 && <p className="muted">Recent switches: {signal.recentSwitches.map((item) => `${item.date} → ${item.state}`).join(", ")}.</p>}
+          </details>
+          <p className="muted">Research decision support, not financial advice. Not an order instruction.</p>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function Home() {
   const [market, setMarket] = useState<ScanMarket>("spot");
   const [data, setData] = useState<ScanResponse | null>(null);
@@ -357,6 +424,8 @@ export default function Home() {
           {loading ? "Scanning" : "Run scan"}
         </button>
       </header>
+
+      <ExtremePanel />
 
       <Segmented<ScanMarket> label="Market" value={market} onChange={(value) => { setMarket(value); setDirection("ALL"); setSetup("ALL"); }} options={[
         { value: "spot", label: "Spot" }, { value: "futures", label: "Perpetuals" }, { value: "combined", label: "Combined" },

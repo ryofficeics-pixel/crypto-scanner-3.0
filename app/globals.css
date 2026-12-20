@@ -314,3 +314,14 @@ code { font-size: 0.85em; }
 }
 
 .holding-badge { color: #fbbf24; border-color: #fbbf24; font-weight: 600; }
+
+.extreme-panel { border-color: #f97316; }
+.extreme-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
+.extreme-label { background: #f97316; color: #0b1220; padding: 0.1rem 0.45rem; border-radius: 0.3rem; font-size: 0.75rem; letter-spacing: 0.08em; margin-right: 0.4rem; }
+.extreme-state { padding: 0.25rem 0.6rem; border-radius: 0.4rem; font-weight: 700; border: 1px solid currentColor; }
+.extreme-long { color: #22c55e; }
+.extreme-cash, .extreme-short { color: #f59e0b; }
+.extreme-row-selected td { font-weight: 600; }
+.extreme-row-rejected td { opacity: 0.7; }
+.muted { color: var(--muted); font-size: 0.78rem; }
+.table-scroll { overflow-x: auto; }

@@ -15,6 +15,8 @@
 | `lib/scoring.ts` | Signal engine: evidence families, setup classification, plans, LONG/SHORT, perps both sides |
 | `lib/indicators.ts`, `smc.ts`, `zigzag.ts`, `patterns.ts`, `regime.ts` | Indicator + structure primitives (v5, unchanged semantics) |
 | `lib/binance.ts`, `lib/futures.ts`, `lib/price-validator.ts`, `lib/announcements.ts` | Legacy/compat modules (kept) |
+| `lib/strategies/extreme.ts`, `extreme-live.ts`, `app/api/extreme/route.ts` | Extreme strategy engine (shared with research), live signal, API |
+| `research/strategies/*` | Strategy search (pre-registered protocol) and torture tests |
 | `research/backtest/*` | Data slicing, simulator, metrics, runner (walk-forward, stress, baselines, ablation) |
 | `scripts/backtest.ts` | Research CLI; artifacts → `research/artifacts/` (gitignored) |
 | `scripts/make-e2e-fixture.ts` | Regenerates synthetic E2E fixtures |
