@@ -10,6 +10,15 @@ export function formatPrice(value: number | null | undefined): string {
   return value.toPrecision(4);
 }
 
+/** Decimal places for a price axis, consistent with formatPrice. */
+export function pricePrecision(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 2;
+  if (value >= 1_000) return 2;
+  if (value >= 1) return 3;
+  if (value >= 0.01) return 4;
+  return Math.min(10, Math.ceil(-Math.log10(value)) + 3);
+}
+
 export function pct(value: number | null | undefined, digits = 2, signed = true): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return NA;
   return `${signed && value > 0 ? "+" : ""}${value.toFixed(digits)}%`;

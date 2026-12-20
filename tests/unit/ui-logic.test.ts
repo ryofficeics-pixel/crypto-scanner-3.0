@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getChartCandles, parseChartRequest } from "@/lib/market/chart-candles";
 import { scanHealth } from "@/components/scanner/health";
-import { displayDirection, isActionable, validationText } from "@/components/scanner/format";
+import { displayDirection, isActionable, pricePrecision, validationText } from "@/components/scanner/format";
 import { parseHash } from "@/components/scanner/hooks";
 import type { ScanResult } from "@/lib/scoring";
 import type { ScanResponse } from "@/components/scanner/types";
@@ -61,5 +61,15 @@ describe("display semantics", () => {
   it("parses hash routes and rejects unknown views", () => {
     expect(parseHash("#/scanner/asset/BINANCE%3ASPOT%3ABTCUSDT")).toEqual({ view: "scanner", asset: "BINANCE:SPOT:BTCUSDT" });
     expect(parseHash("#/nope")).toEqual({ view: "overview", asset: null });
+  });
+});
+
+describe("chart price precision", () => {
+  it("keeps sub-dollar prices distinguishable on the axis", () => {
+    expect(pricePrecision(47077)).toBe(2);
+    expect(pricePrecision(1.555)).toBe(3);
+    expect(pricePrecision(0.0875)).toBe(4);
+    expect(pricePrecision(0.0000123)).toBe(8);
+    expect(pricePrecision(NaN)).toBe(2);
   });
 });

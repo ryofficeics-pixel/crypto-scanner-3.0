@@ -4,7 +4,7 @@ Fixtures are synthetic (`npm run e2e:fixtures`); E2E proves layout/semantics, no
 
 ## Gates (2026-12-20)
 - `npm run typecheck` pass
-- `npm test` 118/118 pass (16 files; adds `tests/unit/ui-logic.test.ts`)
+- `npm test` 119/119 pass (16 files; adds `tests/unit/ui-logic.test.ts`)
 - `npm run build` pass
 - `npm run e2e -- --trace off` 34/34 pass (17 tests × desktop/mobile projects, ~26 s)
 
@@ -41,3 +41,6 @@ mobile-overview, mobile-spot-opportunities, mobile-futures-opportunities, mobile
 - Market structure section can't show pivots/BOS/CHoCH/sweeps: the scan API doesn't expose them (engine change required).
 - Holdings view shows data only for the selected market's scan.
 - Not measured on a physical Android device; Chromium emulation only.
+
+## Production check (2026-12-20, Pixel 7 emulation, live data)
+Overview + asset detail load, 0 overflow, 0 console errors; `/api/candles` 200 (Binance USD-M, Gate spot), 400 on invalid symbol; `/api/carry`, `/api/scan` 200. Found and fixed: chart axis rounded sub-$1 prices to 2 decimals (now `pricePrecision`, unit-tested).
