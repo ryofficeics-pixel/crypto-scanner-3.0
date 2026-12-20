@@ -14,6 +14,6 @@
 | UI/UX | Done |
 | Tests/security | Done (unit, integration, E2E) |
 | Docs | Done |
-| Deployment | Not performed (not authorized) |
+| Deployment | Done 2026-12-20 (Vercel production, `master`) |
 
 Open: setup concentration (LSR), negative backtests, vitest 5 upgrade, shared cache/rate limit, charts.

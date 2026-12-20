@@ -1,6 +1,10 @@
 # Deployment
 
-Status: **not deployed** by this change (deployment not authorized). Branch: `claude/bold-thompson-fnxhd0`.
+Status: **deployed 2026-12-20** — `master` fast-forwarded to `d220845`; Vercel production (iad1) READY on both projects:
+- `crypto-scanner-3-0` → https://crypto-scanner-3-0.vercel.app
+- `crypto-scanner` → https://crypto-scanner-ochre.vercel.app
+
+Preview smoke (same commit, iad1): spot 200 / 3.2 s / 92 req; futures 200 / 4.7 s / 118 req, **Binance USD-M reachable from iad1** (no Gate fallback needed); combined 200 / 5.8 s / 157 req; bad param 400; spot results LONG/NEUTRAL only; announcements failed (optional). CI `verify` + `e2e` green.
 
 Pre-deploy gate
 ```
