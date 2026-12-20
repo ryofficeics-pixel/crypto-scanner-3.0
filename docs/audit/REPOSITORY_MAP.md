@@ -24,7 +24,7 @@
 | `lib/binance.ts`, `lib/futures.ts`, `lib/price-validator.ts`, `lib/announcements.ts` | Legacy/compat modules (kept) |
 | `lib/strategies/extreme.ts`, `extreme-live.ts`, `app/api/extreme/route.ts` | Extreme strategy engine (shared with research), live signal, API |
 | `research/strategies/*` | Strategy search (pre-registered protocol) and torture tests |
-| `research/signals/rules-experiment.ts` | v6.1 rules experiment on bulk Binance data (docs/research/SIGNAL_RULES_V61.md) |
+| `research/signals/*` | Bulk Binance loader; v6.1 rules experiment (SIGNAL_RULES_V61.md); spot edge experiment (SPOT_EDGE_V62.md) |
 | `research/backtest/*` | Data slicing, simulator, metrics, runner (walk-forward, stress, baselines, ablation) |
 | `scripts/backtest.ts` | Research CLI; artifacts → `research/artifacts/` (gitignored) |
 | `scripts/make-e2e-fixture.ts` | Regenerates synthetic E2E fixtures |

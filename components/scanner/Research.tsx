@@ -1,6 +1,6 @@
 "use client";
 
-import { SCANNER_BACKTESTS, SCANNER_BACKTEST_SIGNAL_VERSION, SCANNER_BACKTEST_VERDICT, SIGNAL_RULES_V61_ROWS, SIGNAL_RULES_V61_VERDICT } from "@/lib/research/scanner-backtest";
+import { SCANNER_BACKTESTS, SCANNER_BACKTEST_SIGNAL_VERSION, SCANNER_BACKTEST_VERDICT, SIGNAL_RULES_V61_ROWS, SIGNAL_RULES_V61_VERDICT, SPOT_EDGE_V62_NOTE } from "@/lib/research/scanner-backtest";
 import { formatTime, frac, pct } from "./format";
 import type { JsonState } from "./hooks";
 import type { CarryResponse, ExtremeResponse } from "./types";
@@ -148,6 +148,7 @@ export function Research({ extreme, carry }: { extreme: JsonState<ExtremeRespons
           </table>
         </div>
         <p className="hint">Binance 2022-12 → 2026-11, 10 majors (survivorship bias), decisions every 12 h, 1h/4h built from 15m. Protocol: docs/research/SIGNAL_RULES_V61.md.</p>
+        <p className="hint">{SPOT_EDGE_V62_NOTE}</p>
       </Section>
 
       <Section title="Failed experiments" id="rs-failed" className="span-2">

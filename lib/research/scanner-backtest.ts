@@ -85,3 +85,5 @@ export const SIGNAL_RULES_V61_ROWS: RulesExperimentRow[] = [
   { market: "USDT perpetual", variant: "LSR recency 6×4h", adopted: true, trades: 960, all: -0.058, ci95: [-0.199, 0.086], validation: -0.044, holdout: 0.185, holdoutTrades: 206, doubleCosts: -0.258, lsrShare: 0.07 },
 ];
 export const SIGNAL_RULES_V61_VERDICT = "v6.1.0 rules lose less than v6.0.0 but show no positive edge: spot is negative in every split; perps' whole-period CI includes zero. Choosing H1 for perps among three passing variants was decided after seeing results (by validation, not holdout). Buy & hold returned +113% over the same period.";
+
+export const SPOT_EDGE_V62_NOTE = "Spot follow-up (docs/research/SPOT_EDGE_V62.md): 6 pre-registered filters/exits (top tier, net R:R ≥ 2, relative strength, 3R target, two combos) on the same data plus a 2019–2022 confirmation. None was non-negative after costs; spot stays v6.1.0. The daily BTC trend rule (Extreme) is the only spot approach that held up.";

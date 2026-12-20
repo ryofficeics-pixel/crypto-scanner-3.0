@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.9.1 — 2026-12-20 · research only, `SIGNAL_VERSION` unchanged (v6.1.0)
+Added
+- Pre-registered spot edge experiment (docs/research/SPOT_EDGE_V62.md, `research/signals/spot-edge-experiment.ts`).
+  - Six filters/exits tested; none non-negative after costs.
+  - The leading candidate (RS vs BTC + 3R target) failed confirmation on 2019–2022 data.
+  - Spot signal rules not changed.
+- Research view: note on the spot follow-up.
+- `research/signals/bulk-data.ts`: shared bulk-data loader. `runner.ts` exports `evaluate`, `variant` and `Decision`.
+
 ## 6.9.0 — 2026-12-20 · `SIGNAL_VERSION` v6.1.0
 Changed (signal semantics, pre-registered: docs/research/SIGNAL_RULES_V61.md)
 - Spot: LONG blocked when BTC's last completed daily close is at or below its 100-day SMA. An unavailable regime also blocks (fail closed).

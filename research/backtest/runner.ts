@@ -50,7 +50,7 @@ export interface RunnerReport {
   notes: string[];
 }
 
-type Decision = { time: number; symbol: string; result: ScanResult; h1End: number };
+export type Decision = { time: number; symbol: string; result: ScanResult; h1End: number };
 
 function interval(events: { time: number }[]): number | null {
   if (events.length < 2) return null;
@@ -175,11 +175,11 @@ export function emaBaselineTrades(dataset: Dataset, config: RunnerConfig, simula
   return trades;
 }
 
-function evaluate(trades: SimulatedTrade[], config: RunnerConfig, period: { start: number; end: number }): BacktestMetrics {
+export function evaluate(trades: SimulatedTrade[], config: RunnerConfig, period: { start: number; end: number }): BacktestMetrics {
   return computeMetrics(trades, simulatePortfolio(trades, config.portfolio), period);
 }
 
-function variant(name: string, trades: SimulatedTrade[], config: RunnerConfig, firstSignalTime: number, end: number): VariantReport {
+export function variant(name: string, trades: SimulatedTrade[], config: RunnerConfig, firstSignalTime: number, end: number): VariantReport {
   const span = end - firstSignalTime;
   const trainEnd = firstSignalTime + span * config.splits.train;
   const validationEnd = firstSignalTime + span * config.splits.validation;
