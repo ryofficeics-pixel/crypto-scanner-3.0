@@ -11,9 +11,9 @@
 | Risk/costs/portfolio | Done (research portfolio; live is per-signal) |
 | Backtest rebuild + runs | Done — no positive edge found |
 | API/perf/reliability | Done |
-| UI/UX | Done |
+| UI/UX | Done — UI 5.0 mobile-first redesign 2026-12-20 (`docs/UI_AUDIT.md`, `docs/MOBILE_UX_TEST_REPORT.md`) |
 | Tests/security | Done (unit, integration, E2E) |
 | Docs | Done |
 | Deployment | Done 2026-12-20 (Vercel production, `master`) |
 
-Open: setup concentration (LSR), negative backtests, vitest 5 upgrade, shared cache/rate limit, charts.
+Open: setup concentration (LSR), negative backtests, vitest 5 upgrade, shared cache/rate limit, structure pivots/BOS not exposed to UI, real-device Android test.

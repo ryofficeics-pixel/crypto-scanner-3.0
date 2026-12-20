@@ -3,11 +3,16 @@ import spot from "./fixtures/scan-spot.json";
 import futures from "./fixtures/scan-futures.json";
 import combined from "./fixtures/scan-combined.json";
 import extreme from "./fixtures/extreme.json";
+import carry from "./fixtures/carry.json";
+import candles from "./fixtures/candles.json";
 
 const fixtures: Record<string, unknown> = { spot, futures, combined };
+const VIEWPORTS: Array<[number, number]> = [[320, 700], [360, 800], [375, 812], [390, 844], [412, 915], [430, 932], [768, 1024], [1024, 768], [1440, 900]];
 
 async function mockScan(page: Page, override?: { status: number; body: unknown }) {
   await page.route("**/api/extreme**", (route) => route.fulfill({ json: extreme }));
+  await page.route("**/api/carry**", (route) => route.fulfill({ json: carry }));
+  await page.route("**/api/candles**", (route) => route.fulfill({ json: candles }));
   await page.route("**/api/scan**", async (route) => {
     if (override) return route.fulfill({ status: override.status, json: override.body });
     const market = new URL(route.request().url()).searchParams.get("market") ?? "spot";
@@ -19,134 +24,263 @@ function collectErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   page.on("pageerror", (error) => errors.push(error.message));
-  page.on("response", (response) => { if (response.status() >= 400 && !response.url().includes("/api/scan")) errors.push(`${response.status()} ${response.url()}`); });
+  page.on("response", (response) => { if (response.status() >= 400 && !response.url().includes("/api/")) errors.push(`${response.status()} ${response.url()}`); });
   return errors;
 }
 
-test("dashboard loads with market state, health and distinguishable cards", async ({ page }) => {
+const isMobile = (page: Page) => (page.viewportSize()?.width ?? 0) < 1024;
+async function goTo(page: Page, label: string) {
+  if (isMobile(page)) {
+    const primary = ["Overview", "Opportunities", "Scanner", "Holdings"];
+    if (!primary.includes(label)) {
+      await page.locator(".bottom-nav").getByRole("button", { name: "More" }).click();
+      await page.getByRole("navigation", { name: "More sections" }).getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    } else {
+      await page.locator(".bottom-nav").getByRole("button", { name: label }).click();
+    }
+  } else {
+    await page.locator(".sidebar").getByRole("button", { name: label, exact: true }).click();
+  }
+}
+const market = (page: Page, name: "Spot" | "Futures" | "Combined") => page.getByRole("group", { name: "Market" }).getByRole("button", { name }).click();
+
+test("overview loads with scan status, BTC context and a labelled opportunity card", async ({ page }) => {
   const errors = collectErrors(page);
   await mockScan(page);
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: /Market state/ })).toBeVisible();
-  await expect(page.getByLabel("Market data source health")).toContainText("Binance spot");
-  await expect(page.locator(".result-card").first()).toBeVisible();
-  await expect(page.locator(".market-spot").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scan status" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "BTC context" })).toBeVisible();
+  const card = page.locator(".card").first();
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("SPOT · Binance");
   await expect(page.getByText(/not a probability/).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test("market selector switches between spot, perpetuals and combined", async ({ page }) => {
+test("market selector switches spot, futures and combined, labels each result and persists", async ({ page }) => {
   await mockScan(page);
-  await page.goto("/");
-  await page.getByRole("group", { name: "Market" }).getByRole("button", { name: "Perpetuals" }).click();
-  await expect(page.locator(".market-perp").first()).toBeVisible();
-  await expect(page.locator(".market-spot")).toHaveCount(0);
-  await page.getByRole("button", { name: "Combined" }).click();
-  await expect(page.locator(".market-perp").first()).toBeVisible();
-  await expect(page.locator(".market-spot").first()).toBeVisible();
-  await expect(page.locator(".direction-short").first()).toBeVisible();
+  await page.goto("/#/scanner");
+  await expect(page.locator(".scan-rows .row").first()).toBeVisible();
+  await expect(page.locator(".scan-rows").getByText("PERP", { exact: true })).toHaveCount(0);
+  await market(page, "Futures");
+  await expect(page.locator(".scan-rows").getByText("PERP", { exact: true }).first()).toBeVisible();
+  await expect(page.locator(".scan-rows").getByText("SPOT", { exact: true })).toHaveCount(0);
+  await market(page, "Combined");
+  await expect(page.locator(".scan-rows").getByText("PERP", { exact: true }).first()).toBeVisible();
+  await expect(page.locator(".scan-rows").getByText("SPOT", { exact: true }).first()).toBeVisible();
+  await expect(page.locator(".scan-rows").getByText("▼ SHORT").first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("group", { name: "Market" }).getByRole("button", { name: "Combined" })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("filters narrow results and evidence opens", async ({ page }) => {
+test("scanner search, filters, sorting and reset", async ({ page }) => {
   await mockScan(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: "Combined" }).click();
-  await expect(page.locator(".direction-short").first()).toBeVisible();
+  await page.goto("/#/scanner");
+  await market(page, "Combined");
+  const rows = page.locator(".scan-rows .row");
+  await expect(rows.first()).toBeVisible();
+  const total = await rows.count();
   await page.getByRole("group", { name: "Direction" }).getByRole("button", { name: "Short" }).click();
-  await expect(page.locator(".result-card")).toHaveCount(1);
-  await page.getByRole("group", { name: "Direction" }).getByRole("button", { name: "Long" }).click();
-  await expect(page.locator(".result-card .direction-short")).toHaveCount(0);
-  const toggle = page.getByRole("button", { name: "Show evidence" }).first();
-  await toggle.click();
-  await expect(page.getByRole("table").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Hide evidence" }).first()).toHaveAttribute("aria-expanded", "true");
-  await page.getByLabel("Minimum score").selectOption("80");
+  await expect(rows).toHaveCount(1);
+  await page.getByRole("group", { name: "Direction" }).getByRole("button", { name: "All" }).click();
+  await page.getByPlaceholder(/Search symbol/).fill("zerebro");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("ZEREBRO");
+  await page.getByRole("button", { name: "Reset filters" }).click();
+  await expect(rows).toHaveCount(total);
+  await page.getByText(/Status, setup, evidence and sort/).click();
+  await page.getByLabel("Sort by").selectOption("volume");
+  const byVolume = (await rows.allTextContents()).join("|");
+  await page.getByLabel("Sort by").selectOption("change");
+  await expect.poll(async () => (await rows.allTextContents()).join("|")).not.toBe(byVolume);
+  await page.getByLabel("Status").selectOption("INVALID");
   await expect(page.getByText("No results match these filters")).toBeVisible();
 });
 
-test("spot mode never offers a short filter", async ({ page }) => {
+test("opportunity card expands evidence; missing evidence is never shown as a value", async ({ page }) => {
   await mockScan(page);
-  await page.goto("/");
-  await expect(page.locator(".result-card").first()).toBeVisible();
-  await expect(page.getByRole("group", { name: "Direction" }).getByRole("button", { name: "Short" })).toHaveCount(0);
-  await expect(page.locator(".direction-short")).toHaveCount(0);
+  await page.goto("/#/opportunities");
+  const toggle = page.getByRole("button", { name: "Evidence" }).first();
+  await toggle.click();
+  await expect(page.getByRole("button", { name: "Less" }).first()).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".evidence-list").first()).toBeVisible();
+  const missing = page.locator(".evidence-missing");
+  for (const item of await missing.all()) await expect(item).toHaveText("Missing");
 });
 
-test("error state renders with retry", async ({ page }) => {
+test("spot mode never offers or shows SHORT", async ({ page }) => {
+  await mockScan(page);
+  await page.goto("/#/scanner");
+  await expect(page.locator(".scan-rows .row").first()).toBeVisible();
+  await expect(page.getByRole("group", { name: "Direction" }).getByRole("button", { name: "Short" })).toHaveCount(0);
+  await expect(page.getByText("▼ SHORT")).toHaveCount(0);
+  await goTo(page, "Opportunities");
+  await expect(page.getByText("▼ SHORT")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Spot · long only/ })).toBeVisible();
+});
+
+test("required-source failure is shown with retry, never as healthy", async ({ page }) => {
   await mockScan(page, { status: 502, body: { error: "Binance 24h tickers returned HTTP 503" } });
   await page.goto("/");
-  await expect(page.locator(".error-state[role=alert]")).toContainText("HTTP 503");
-  await expect(page.getByRole("button", { name: "Retry scan" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "HTTP 503" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(page.locator(".status-line")).not.toContainText("Healthy");
 });
 
-test("degraded sources are visible", async ({ page }) => {
+test("optional-source degradation is visible on overview and diagnostics", async ({ page }) => {
   const degraded = { ...(spot as Record<string, any>), sourceHealth: { ...(spot as Record<string, any>).sourceHealth, gateSpot: { state: "failed", detail: "Gate spot tickers returned HTTP 503" } } };
   await mockScan(page, { status: 200, body: degraded });
   await page.goto("/");
-  await expect(page.locator(".source-failed").filter({ hasText: "Gate spot" })).toBeVisible();
+  await expect(page.locator(".status-line")).toContainText("Degraded");
+  await goTo(page, "Diagnostics");
+  const row = page.locator(".row").filter({ hasText: "Gate spot" });
+  await expect(row).toContainText("Failed");
+  await expect(row).toContainText("HTTP 503");
 });
 
-test("keyboard users can reach controls with visible focus", async ({ page }) => {
+test("stale and partial scans are flagged", async ({ page }) => {
+  const old = { ...(spot as Record<string, any>), scannedAt: new Date(Date.now() - 60 * 60_000).toISOString(), failures: ["FOOUSDT: HTTP 500"], failedScanCount: 1 };
+  await page.route("**/api/extreme**", (route) => route.fulfill({ json: extreme }));
+  await page.route("**/api/scan**", (route) => route.fulfill({ json: old }));
+  await page.goto("/");
+  await expect(page.getByRole("status").filter({ hasText: "Stale data" })).toBeVisible();
+  await expect(page.locator(".status-line")).toContainText("Degraded");
+  await goTo(page, "Diagnostics");
+  await expect(page.getByText("FOOUSDT: HTTP 500")).toBeVisible();
+});
+
+test("asset detail opens from the scanner with chart and plan, and back closes it", async ({ page }) => {
+  await mockScan(page);
+  await page.goto("/#/scanner");
+  await page.locator(".scan-rows .row").first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("Trade plan")).toBeVisible();
+  await expect(dialog.locator(".chart-box canvas").first()).toBeVisible();
+  await expect(dialog).toContainText("120 completed candles");
+  const before = await dialog.locator(".chart-box").boundingBox();
+  await page.setViewportSize({ width: 412, height: 915 });
+  await expect.poll(async () => (await dialog.locator(".chart-box").boundingBox())?.width ?? 999).toBeLessThanOrEqual(412);
+  await expect.poll(async () => {
+    const box = await dialog.locator(".chart-box").boundingBox();
+    const widest = await dialog.locator(".chart-box canvas").evaluateAll((items) => Math.max(...items.map((item) => item.getBoundingClientRect().right)));
+    return widest - (box ? box.x + box.width : 0);
+  }).toBeLessThanOrEqual(1);
+  expect(before?.width ?? 0).toBeGreaterThan(200);
+  await dialog.getByRole("button", { name: "Close asset detail" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".scan-rows")).toBeVisible();
+});
+
+test("chart failure is shown without synthetic candles", async ({ page }) => {
+  await mockScan(page);
+  await page.route("**/api/candles**", (route) => route.fulfill({ status: 502, json: { error: "Binance klines HTTP 503" } }));
+  await page.goto("/#/scanner");
+  await page.locator(".scan-rows .row").first().click();
+  await expect(page.getByRole("dialog")).toContainText("Chart unavailable: Binance klines HTTP 503");
+  await expect(page.getByRole("dialog").locator(".chart-box canvas")).toHaveCount(0);
+});
+
+test("holdings: pinned assets are badged, validated and the Extreme rule is labelled unvalidated", async ({ page }) => {
   await mockScan(page);
   await page.goto("/");
-  await expect(page.locator(".result-card").first()).toBeVisible();
+  await expect(page).toHaveTitle("Crypto Scanner 5.0");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("5.0");
+  await goTo(page, "Holdings");
+  const cards = page.locator("#main .card").filter({ hasText: "PINNED" });
+  await expect(cards.first()).toBeVisible();
+  await expect(page.getByText("SPOT · Gate").first()).toBeVisible();
+  await expect(page.getByText("Price not cross-validated (Gate only)").first()).toBeVisible();
+  const trend = page.getByRole("region", { name: /Daily trend/ });
+  await expect(trend).toContainText("Unvalidated");
+  await expect(trend).toContainText("ZEREBRO");
+  await expect(trend).toContainText("Cash");
+  await expect(trend).toContainText("EVAAUSDT daily data is stale");
+});
+
+test("research shows Extreme, carry and backtests with honest labels", async ({ page }) => {
+  await mockScan(page);
+  await page.goto("/");
+  await goTo(page, "Research");
+  const ex = page.getByRole("region", { name: /Extreme/ });
+  await expect(ex.locator(".extreme-label")).toHaveText("EXTREME");
+  await expect(ex).toContainText("Hold BTC");
+  await ex.getByText(/Why this strategy/).click();
+  await expect(ex.getByRole("table")).toContainText("Search winner (rejected)");
+  await expect(ex.getByRole("table")).toContainText("Holdout (unseen)");
+  const carryRegion = page.getByRole("region", { name: /Funding carry/ });
+  await expect(carryRegion).toContainText("Entry rule met: BTC, ETH");
+  await expect(carryRegion).toContainText("Funding unavailable for: INJ");
+  const bt = page.getByRole("region", { name: /Scanner backtest/ });
+  await expect(bt).toContainText("No evidence of positive net edge");
+  await expect(bt).toContainText("Holdout (out-of-sample)");
+  await expect(bt).toContainText("Fill rate");
+  await expect(page.getByRole("region", { name: /Failed experiments/ })).toContainText("Binance-listing front-run");
+});
+
+test("Extreme fails closed when its data is unavailable", async ({ page }) => {
+  await mockScan(page);
+  await page.route("**/api/extreme**", (route) => route.fulfill({ status: 502, json: { error: "BTC daily data is stale" } }));
+  await page.goto("/");
+  await expect(page.getByText("BTC daily trend unavailable: BTC daily data is stale")).toBeVisible();
+  await goTo(page, "Research");
+  await expect(page.getByRole("region", { name: /Extreme/ })).toContainText("Extreme signal unavailable: BTC daily data is stale");
+});
+
+test("navigation: bottom bar on mobile, sidebar on desktop, active state marked", async ({ page }) => {
+  await mockScan(page);
+  await page.goto("/");
+  if (isMobile(page)) {
+    await expect(page.locator(".bottom-nav")).toBeVisible();
+    await expect(page.locator(".sidebar")).toBeHidden();
+    await page.locator(".bottom-nav").getByRole("button", { name: "Scanner" }).click();
+    await expect(page.locator(".bottom-nav").getByRole("button", { name: "Scanner" })).toHaveAttribute("aria-current", "page");
+    const nav = await page.locator(".bottom-nav").boundingBox();
+    const viewport = page.viewportSize()!;
+    expect(Math.round((nav?.y ?? 0) + (nav?.height ?? 0))).toBe(viewport.height);
+  } else {
+    await expect(page.locator(".sidebar")).toBeVisible();
+    await expect(page.locator(".bottom-nav")).toBeHidden();
+    await page.locator(".sidebar").getByRole("button", { name: "Diagnostics" }).click();
+    await expect(page.locator(".sidebar").getByRole("button", { name: "Diagnostics" })).toHaveAttribute("aria-current", "page");
+  }
+});
+
+test("keyboard users reach controls with visible focus", async ({ page }) => {
+  await mockScan(page);
+  await page.goto("/");
+  await expect(page.locator(".card").first()).toBeVisible();
   await page.keyboard.press("Tab");
-  const focused = page.locator(":focus");
-  await expect(focused).toHaveText(/Run scan|Scanning/);
+  await expect(page.locator(":focus")).toHaveText("Skip to content");
   await page.keyboard.press("Tab");
-  await expect(page.locator(":focus")).toHaveText(/Why this strategy/);
-  await page.keyboard.press("Tab");
-  await expect(page.locator(":focus")).toHaveText("Spot");
   const outline = await page.locator(":focus").evaluate((element) => getComputedStyle(element).outlineStyle);
   expect(outline).not.toBe("none");
 });
 
-test("no horizontal overflow and 44px touch targets", async ({ page }) => {
+test("no execution or wallet functionality is exposed", async ({ page }) => {
   await mockScan(page);
   await page.goto("/");
-  await page.getByRole("button", { name: "Combined" }).click();
-  await page.getByRole("button", { name: "Show evidence" }).first().click();
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
-  const small = await page.locator("button").evaluateAll((buttons) => buttons.filter((button) => { const r = button.getBoundingClientRect(); return r.height > 0 && r.height < 44; }).length);
-  expect(small).toBe(0);
+  await expect(page.getByRole("button", { name: /buy|sell|place order|connect wallet|leverage/i })).toHaveCount(0);
+  await expect(page.locator("input[type=password]")).toHaveCount(0);
 });
 
-test("title shows version 4.2 and pinned holdings are badged and filterable", async ({ page }) => {
+test("viewport matrix: no horizontal overflow, nav never covers content, 44px buttons", async ({ page }) => {
+  test.setTimeout(240_000);
   await mockScan(page);
-  await page.goto("/");
-  await expect(page).toHaveTitle("Crypto Scanner 4.2");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("4.2");
-  await expect(page.locator(".holding-badge").first()).toBeVisible();
-  await page.getByLabel("Holdings only").check();
-  const cards = page.locator(".result-card");
-  await expect(cards.first()).toBeVisible();
-  const total = await cards.count();
-  expect(total).toBeGreaterThan(0);
-  expect(await page.locator(".result-card .holding-badge").count()).toBe(total);
-  await expect(page.getByText("Spot · Gate").first()).toBeVisible();
-});
-
-test("Extreme strategy panel shows the labelled BTC trend signal and research evidence", async ({ page }) => {
-  await mockScan(page);
-  await page.goto("/");
-  const panel = page.getByRole("region", { name: /EXTREME/ });
-  await expect(panel).toBeVisible();
-  await expect(panel.locator(".extreme-label")).toHaveText("EXTREME");
-  await expect(panel.locator(".extreme-state")).toHaveText("Hold BTC");
-  const holdings = panel.getByLabel("Holdings under the Extreme rule");
-  await expect(holdings).toContainText("Unvalidated");
-  await expect(holdings.getByRole("row", { name: /ZEREBRO/ })).toContainText("Cash");
-  await expect(holdings.getByRole("row", { name: /ZEREBRO/ })).toContainText("Gate spot");
-  await expect(holdings.getByRole("row", { name: /EVAA/ })).toContainText("Unavailable: EVAAUSDT daily data is stale");
-  await panel.getByText(/Why this strategy/).click();
-  await expect(panel.locator("details").getByRole("table")).toContainText("Search winner (rejected)");
-  await expect(panel).toContainText("not financial advice");
-});
-
-test("Extreme panel fails closed when its data is unavailable", async ({ page }) => {
-  await mockScan(page);
-  await page.route("**/api/extreme**", (route) => route.fulfill({ status: 502, json: { error: "BTC daily data is stale" } }));
-  await page.goto("/");
-  await expect(page.getByRole("region", { name: /EXTREME/ })).toContainText("Extreme signal unavailable: BTC daily data is stale");
+  for (const [width, height] of VIEWPORTS) {
+    await page.setViewportSize({ width, height });
+    for (const hash of ["#/overview", "#/scanner", "#/holdings", "#/research"]) {
+      await page.goto(`/${hash}`);
+      await expect(page.locator("#main .section, #main .rows, #main .cards").first()).toBeVisible();
+      await page.locator("#main button[aria-expanded=false]").first().click({ timeout: 1_000 }).catch(() => undefined);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `${width}x${height} ${hash}`).toBeLessThanOrEqual(0);
+      const small = await page.locator("button:visible").evaluateAll((buttons) => buttons.filter((button) => { const r = button.getBoundingClientRect(); return r.height > 0 && r.height < 44; }).map((b) => b.textContent));
+      expect(small, `${width}x${height} ${hash}`).toEqual([]);
+      if (width < 1024) {
+        const padding = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("#main")!).paddingBottom));
+        expect(padding).toBeGreaterThanOrEqual(60);
+      }
+    }
+  }
 });

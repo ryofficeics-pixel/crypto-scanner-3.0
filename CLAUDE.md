@@ -17,4 +17,6 @@ Rules
 - No new infra (DB, Redis, queues, workers, WebSockets) or paid APIs.
 - No force-push. No secrets.
 
+UI (5.0): `components/scanner/*`, hash routes `#/<view>[/asset/<market:symbol:exchange>]`, chart via `/api/candles` + lazy `lightweight-charts`. UI never recomputes scores. Docs: `docs/UI_DESIGN_SYSTEM.md`, `docs/MOBILE_UX_TEST_REPORT.md`. Kill any server on :3100 before e2e (`reuseExistingServer`).
+
 Map: see `docs/audit/REPOSITORY_MAP.md`. Data sources: `docs/audit/DATA_SOURCE_MATRIX.md`.

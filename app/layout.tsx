@@ -3,7 +3,7 @@ import "./globals.css";
 
 // manifest.json and icon files were referenced in v5 but never existed in public/ (404s); references removed.
 export const metadata: Metadata = {
-  title: "Crypto Scanner 4.2",
+  title: "Crypto Scanner 5.0",
   description: "Evidence-based spot and perpetual futures research scanner",
   appleWebApp: {
     capable: true,
@@ -15,7 +15,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0B1220"
+  themeColor: "#0a0e14",
+  viewportFit: "cover"
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

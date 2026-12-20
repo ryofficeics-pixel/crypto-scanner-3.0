@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { runScan } from "@/lib/scan/run-scan";
 import { mockMarket } from "../tests/mock-market";
 import { computeExtremeSignal, computeTrendState, holdingHistory } from "@/lib/strategies/extreme-live";
+import { getCarrySignal } from "@/lib/strategies/carry-live";
 
 (async () => {
   const now = Date.UTC(2026, 11, 19, 12);
@@ -35,4 +36,18 @@ import { computeExtremeSignal, computeTrendState, holdingHistory } from "@/lib/s
     { symbol: "EVAAUSDT", ok: false, error: "EVAAUSDT daily data is stale" },
   ];
   writeFileSync("tests/e2e/fixtures/extreme.json", JSON.stringify(signal));
+  // Carry monitor fixture: synthetic Gate funding (BTC/ETH high, one symbol unavailable). UI fixture only.
+  const settle = (rate: number) => Array.from({ length: 30 }, (_, i) => ({ t: (Math.floor(at / DAY) * DAY - 10 * DAY + (i + 1) * 8 * 3_600_000) / 1000, r: String(rate) }));
+  const carryFetcher = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("binance")) return new Response("{}", { status: 451 });
+    if (url.includes("INJ_USDT")) return new Response("[]", { status: 200 });
+    const rate = url.includes("BTC_USDT") || url.includes("ETH_USDT") ? 0.0004 : 0.00005;
+    return new Response(JSON.stringify(settle(rate)), { status: 200 });
+  }) as typeof fetch;
+  writeFileSync("tests/e2e/fixtures/carry.json", JSON.stringify(await getCarrySignal(carryFetcher, at)));
+  // Chart fixture: deterministic synthetic candles for UI tests only.
+  const H = 3_600_000;
+  const candles = Array.from({ length: 120 }, (_, i) => { const o = 100 + Math.sin(i / 6) * 4 + i * 0.05; const c = o + Math.cos(i / 3) * 1.2; return [at - (120 - i) * H, o, Math.max(o, c) + 0.6, Math.min(o, c) - 0.6, c, 1000 + (i % 7) * 150]; });
+  writeFileSync("tests/e2e/fixtures/candles.json", JSON.stringify({ symbol: "FIXTUREUSDT", market: "spot", exchange: "BINANCE", interval: "1h", candles, gaps: 0, completedOnly: true, fetchedAt: new Date(at).toISOString() }));
 })();

@@ -1,0 +1,132 @@
+{
+  "label": "after",
+  "at": "2026-12-20T06:20:43.586Z",
+  "viewports": {
+    "320x700": {
+      "overflowPx": 0,
+      "domNodes": 201,
+      "cls": 0.009785769690688775,
+      "fcp": 64,
+      "scrollHeight": 1459,
+      "scriptKB": 509,
+      "apiRequests": [
+        "/api/extreme",
+        "/api/scan"
+      ],
+      "loadMs": 621,
+      "requests": 11
+    },
+    "360x800": {
+      "overflowPx": 0,
+      "domNodes": 201,
+      "cls": 0.013832626139322915,
+      "fcp": 44,
+      "scrollHeight": 1412,
+      "scriptKB": 509,
+      "apiRequests": [
+        "/api/extreme",
+        "/api/scan"
+      ],
+      "loadMs": 609,
+      "requests": 11
+    },
+    "375x812": {
+      "overflowPx": 0,
+      "domNodes": 201,
+      "cls": 0.011049254637943167,
+      "fcp": 44,
+      "scrollHeight": 1388,
+      "scriptKB": 509,
+      "apiRequests": [
+        "/api/extreme",
+        "/api/scan"
+      ],
+      "loadMs": 609,
+      "requests": 11
+    },
+    "390x844": {
+      "overflowPx": 0,
+      "domNodes": 201,
+      "cls": 0.0242555711158923,
+      "fcp": 40,
+      "scrollHeight": 1388,
+      "scriptKB": 509,
+      "apiRequests": [
+        "/api/extreme",
+        "/api/scan"
+      ],
+      "loadMs": 601,
+      "requests": 11
+    },
+    "412x915": {
+      "overflowPx": 0,
+      "domNodes": 201,
+      "cls": 0.028127172137670475,
+      "fcp": 44,
+      "scrollHeight": 1388,
+      "scriptKB": 509,
+      "apiRequests": [
+        "/api/extreme",
+        "/api/scan"
+      ],
+      "loadMs": 601,
+      "requests": 11
+    },
+    "430x932": {
+      "overflowPx": 0,
+      "domNodes": 201,
+      "cls": 0.061286952055043906,
+      "fcp": 40,
+      "scrollHeight": 1388,
+      "scriptKB": 509,
+      "apiRequests": [
+        "/api/extreme",
+        "/api/scan"
+      ],
+      "loadMs": 591,
+      "requests": 11
+    },
+    "768x1024": {
+      "overflowPx": 0,
+      "domNodes": 201,
+      "cls": 0.026003922102972865,
+      "fcp": 48,
+      "scrollHeight": 1118,
+      "scriptKB": 509,
+      "apiRequests": [
+        "/api/extreme",
+        "/api/scan"
+      ],
+      "loadMs": 606,
+      "requests": 11
+    },
+    "1024x768": {
+      "overflowPx": 0,
+      "domNodes": 201,
+      "cls": 0.018971099828680355,
+      "fcp": 52,
+      "scrollHeight": 1180,
+      "scriptKB": 509,
+      "apiRequests": [
+        "/api/extreme",
+        "/api/scan"
+      ],
+      "loadMs": 609,
+      "requests": 11
+    },
+    "1440x900": {
+      "overflowPx": 0,
+      "domNodes": 201,
+      "cls": 0.012225578100887344,
+      "fcp": 44,
+      "scrollHeight": 1070,
+      "scriptKB": 509,
+      "apiRequests": [
+        "/api/extreme",
+        "/api/scan"
+      ],
+      "loadMs": 602,
+      "requests": 11
+    }
+  }
+}

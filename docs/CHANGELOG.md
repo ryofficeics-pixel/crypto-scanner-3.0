@@ -1,5 +1,17 @@
 # Changelog
 
+## 6.5.0 — 2026-12-20 (UI label 5.0)
+Added
+- Mobile-first UI 5.0 (`components/scanner/*`): bottom nav (Overview, Opportunities, Scanner, Holdings, More), desktop sidebar, hash routes, asset detail dialog with candlestick + volume chart, compact scanner rows with search/filters/sort, Holdings, Research (Extreme, carry, frozen scanner backtest, failed experiments), Diagnostics, Settings.
+- `GET /api/candles` (additive): completed candles for the chart, validated symbol/market/exchange/interval/limit; reuses existing adapters; 400/502 fail closed.
+- Dependency `lightweight-charts` 5.4.0 (Apache-2.0), dynamically imported in asset detail only.
+- `lib/research/scanner-backtest.ts`: frozen v6.0.0 backtest summary (from `docs/research/BACKTEST_METHODOLOGY.md`) shown in Research.
+Changed
+- `app/page.tsx` renders `ScannerApp`; `app/globals.css` rewritten (tokens in `docs/UI_DESIGN_SYSTEM.md`).
+- Mobile CLS 0.43–0.79 → ≤0.061 (`docs/MOBILE_UX_TEST_REPORT.md`).
+Unchanged
+- Signal engine, `SIGNAL_VERSION`, scoring, thresholds, `/api/scan`, `/api/extreme`, `/api/carry` contracts.
+
 ## 6.4.0 — 2026-12-20
 Added
 - Research: seven novel rules tested with fixed parameters and a pre-registered winner rule (`docs/research/NOVEL_STRATEGIES.md`). One passed (funding carry), economically tiny on holdout (+0.4%/yr).
