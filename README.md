@@ -15,7 +15,7 @@ Pinned holdings: ZEREBRO, EVAA (Gate spot + Gate USDT perps; env `HOLDINGS`).
 
 UI: mobile-first (`docs/UI_DESIGN_SYSTEM.md`, test report `docs/MOBILE_UX_TEST_REPORT.md`).
 
-API: `GET /api/scan?market=spot|futures|combined&limit=20..35&futuresProvider=auto|binance|gate`
+API: `GET /api/scan?market=spot|futures|combined&limit=20..100&futuresProvider=auto|binance|gate`
 
 Verify
 ```

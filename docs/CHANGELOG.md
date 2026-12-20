@@ -1,5 +1,12 @@
 # Changelog
 
+## 6.7.0 — 2026-12-20
+Changed
+- Broader deep scan: `limit` 20–100 per market (was 20–35). Defaults 60 (spot/futures) and 40 per market for combined (was 25/20). Discovery universe, liquidity floor ($500k 24h), ranking, exploration slots and signal logic unchanged; `SIGNAL_VERSION` v6.0.0.
+- Request budget scales with depth: `150 + 6 × limit × markets` (was fixed 400).
+- Gate USDT perps (fallback provider) capped at 60 contracts per scan to stay within Gate's public rate limit.
+- Research/backtest default depth unchanged (25).
+
 ## 6.6.1 — 2026-12-20
 Fixed
 - UI: liquidity pool labels read "from swing highs/lows" instead of "above highs/below lows" (a pool can sit on either side of price after a break). Text only.

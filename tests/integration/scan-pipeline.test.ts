@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runScan, parseScanParams, type ScanResponseBody } from "@/lib/scan/run-scan";
+import { runScan, parseScanParams, scanBudget, type ScanResponseBody } from "@/lib/scan/run-scan";
 import { fetchJson, MarketDataError, newTelemetry, telemetryStore } from "@/lib/market/http";
 import { InstanceRateLimiter } from "@/lib/scan/rate-limit";
 import { mockMarket } from "../mock-market";
@@ -65,6 +65,21 @@ describe("scan pipeline with mocked providers", () => {
     expect(scan.failureDetails.some((item) => item.symbol === "C5XUSDT" && item.category === "malformed")).toBe(true);
   });
 
+  it("deep-scans up to 100 per market within the scaled budget; Gate perps capped at 60", async () => {
+    const { fetcher } = mockMarket({ symbols: 160 });
+    const { body } = await runScan({ ...spot, market: "combined", limit: 100 }, { fetcher, holdings: [] });
+    const scan = body as ScanResponseBody;
+    const spotCount = scan.results.filter((result) => result.marketType === "SPOT").length + scan.failureDetails.filter((item) => item.marketType === "SPOT").length;
+    const perpCount = scan.results.filter((result) => result.marketType === "USDT_PERPETUAL").length + scan.failureDetails.filter((item) => item.marketType === "USDT_PERPETUAL").length;
+    expect(scan.futuresProvider).toBe("Gate USDT perpetual");
+    expect(spotCount).toBeGreaterThan(60);
+    expect(spotCount).toBeLessThanOrEqual(100);
+    expect(perpCount).toBeLessThanOrEqual(60);
+    expect(scan.requestStats.budget).toBe(scanBudget({ market: "combined", limit: 100 }));
+    expect(scan.requestStats.total).toBeLessThanOrEqual(scan.requestStats.budget);
+    expect(scan.failureDetails.some((item) => item.category === "budget_exceeded")).toBe(false);
+  }, 30_000);
+
   it("stops at the request budget instead of hammering providers", async () => {
     const { fetcher, stats } = mockMarket();
     const { body } = await runScan(spot, { fetcher, budget: 30 });
@@ -86,11 +101,13 @@ describe("scan pipeline with mocked providers", () => {
 
 describe("request parameters and rate limit", () => {
   it("validates and caps query parameters", () => {
-    expect(parseScanParams(new URL("http://x/api/scan?market=futures&limit=500"))).toMatchObject({ ok: true, params: { market: "futures", limit: 35 } });
+    expect(parseScanParams(new URL("http://x/api/scan?market=futures&limit=500"))).toMatchObject({ ok: true, params: { market: "futures", limit: 100 } });
     expect(parseScanParams(new URL("http://x/api/scan?market=margin")).ok).toBe(false);
     expect(parseScanParams(new URL("http://x/api/scan?limit=abc")).ok).toBe(false);
     expect(parseScanParams(new URL("http://x/api/scan?futuresProvider=evil")).ok).toBe(false);
-    expect(parseScanParams(new URL("http://x/api/scan"))).toMatchObject({ ok: true, params: { market: "spot", limit: 25 } });
+    expect(parseScanParams(new URL("http://x/api/scan"))).toMatchObject({ ok: true, params: { market: "spot", limit: 60 } });
+    expect(parseScanParams(new URL("http://x/api/scan?market=combined"))).toMatchObject({ ok: true, params: { market: "combined", limit: 40 } });
+    expect(parseScanParams(new URL("http://x/api/scan?limit=5"))).toMatchObject({ ok: true, params: { limit: 20 } });
   });
   it("limits requests per key per window", () => {
     const limiter = new InstanceRateLimiter(2, 1_000);

@@ -1,7 +1,7 @@
 # Data contracts
 
 ## `GET /api/scan`
-Params: `market` = `spot` (default) | `futures` | `combined`; `limit` 20–35 (default 25; combined 20); `futuresProvider` = `auto` | `binance` | `gate` (default env `FUTURES_PROVIDER` or `auto`).
+Params: `market` = `spot` (default) | `futures` | `combined`; `limit` 20–100 per market (default 60; combined 40 per market; Gate perps capped at 60) (6.7.0; was 20–35, default 25/20); `futuresProvider` = `auto` | `binance` | `gate` (default env `FUTURES_PROVIDER` or `auto`).
 
 Status: 200 ok (possibly degraded) · 400 bad params · 429 rate limited · 502 required source failed · 500 unexpected (generic body).
 

@@ -8,7 +8,7 @@
 | `app/api/carry/route.ts`, `lib/strategies/carry-live.ts`, `lib/strategies/novel.ts` | Funding-carry monitor; novel-rule research engine |
 | `lib/research/scanner-backtest.ts` | Frozen scanner backtest summary for the Research view |
 | `scripts/ui-measure.ts`, `scripts/ui-screens.ts` | UI performance measurement; screenshot generation |
-| `app/api/scan/route.ts` | `GET /api/scan?market=spot\|futures\|combined&limit=20..35&futuresProvider=auto\|binance\|gate` |
+| `app/api/scan/route.ts` | `GET /api/scan?market=spot\|futures\|combined&limit=20..100&futuresProvider=auto\|binance\|gate` |
 | `app/api/announcements/route.ts` | Binance listing announcements (optional source) |
 | `lib/scan/run-scan.ts` | Scan orchestration: universes, funnel, deep scan, breadth, health, request stats |
 | `lib/scan/concurrency.ts`, `lib/scan/rate-limit.ts` | Bounded concurrency; per-instance rate limiter |

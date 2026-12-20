@@ -5,7 +5,7 @@ Constraint: stateless Vercel serverless + static UI. No DB, Redis, queue, worker
 ```
 Browser (app/page.tsx)
   └─ GET /api/scan?market=spot|futures|combined
-       └─ runScan()  [AsyncLocalStorage telemetry: request count, retries, budget 400]
+       └─ runScan()  [AsyncLocalStorage telemetry: request count, retries, budget 150 + 6×limit×markets]
             ├─ Spot universe: Binance spot 24h tickers → funnel (liquidity, stable/leveraged exclusion, explorers) → exchangeInfo (candidates only)
             ├─ Perp universe: provider auto (Binance USD-M → Gate USDT) → contracts + tickers (last/mark/index, funding, fees)
             ├─ Optional: Gate spot cross-check, announcements

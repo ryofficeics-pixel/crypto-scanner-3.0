@@ -1,5 +1,5 @@
 import { getMarketOverview, getMultiTimeframeKlines, getSpotInstruments, KLINES_LIMIT } from "../market/binance";
-import { rankCandidates } from "../market/candidates";
+import { MAX_DEEP_SCAN, MIN_DEEP_SCAN, rankCandidates } from "../market/candidates";
 import { fetchGateTickers, validatePrice } from "../market/gate";
 import { errorCategory, errorMessage, MarketDataError, newTelemetry, telemetryStore, type Fetcher, type RequestTelemetry } from "../market/http";
 import { gateUsdtProvider, loadFuturesUniverse, type FuturesProviderPreference } from "../market/futures";
@@ -19,7 +19,7 @@ export type ScanMarket = "spot" | "futures" | "combined";
 
 export interface ScanParams {
   market: ScanMarket;
-  /** Deep-scan depth per market (20..35). */
+  /** Deep-scan depth per market (20..100). */
   limit: number;
   futuresProvider: FuturesProviderPreference;
 }
@@ -66,17 +66,24 @@ export interface FunnelStats {
 }
 
 const CONCURRENCY = 6;
+/** Default deep-scan depth per market. Combined scans both markets, so each gets less. */
+export const DEFAULT_SCAN_LIMIT = 60;
+export const DEFAULT_COMBINED_LIMIT = 40;
+/** Gate public futures endpoints allow ~200 requests / 10 s; 3 kline calls per contract keeps Gate perps at or below this. */
+export const GATE_PERP_MAX_DEEP_SCAN = 60;
+/** Request budget scales with depth: ~5 calls per deep-scanned instrument plus fixed overhead. */
+export const scanBudget = (params: Pick<ScanParams, "market" | "limit">) => 150 + 6 * params.limit * (params.market === "combined" ? 2 : 1);
 const TIER_ORDER = { S: 0, A: 1, B: 2, NONE: 3 } as const;
 
 export function parseScanParams(url: URL): { ok: true; params: ScanParams } | { ok: false; error: string } {
   const rawMarket = (url.searchParams.get("market") ?? "spot").toLowerCase();
   if (rawMarket !== "spot" && rawMarket !== "futures" && rawMarket !== "combined") return { ok: false, error: "market must be spot, futures or combined" };
   const rawLimit = url.searchParams.get("limit");
-  const limitNumber = rawLimit === null ? (rawMarket === "combined" ? 20 : 25) : Number(rawLimit);
+  const limitNumber = rawLimit === null ? (rawMarket === "combined" ? DEFAULT_COMBINED_LIMIT : DEFAULT_SCAN_LIMIT) : Number(rawLimit);
   if (!Number.isFinite(limitNumber)) return { ok: false, error: "limit must be a number" };
   const provider = (url.searchParams.get("futuresProvider") ?? process.env.FUTURES_PROVIDER ?? "auto").toLowerCase();
   if (provider !== "auto" && provider !== "binance" && provider !== "gate") return { ok: false, error: "futuresProvider must be auto, binance or gate" };
-  return { ok: true, params: { market: rawMarket, limit: Math.min(35, Math.max(20, Math.trunc(limitNumber))), futuresProvider: provider } };
+  return { ok: true, params: { market: rawMarket, limit: Math.min(MAX_DEEP_SCAN, Math.max(MIN_DEEP_SCAN, Math.trunc(limitNumber))), futuresProvider: provider } };
 }
 
 /** Convert a perpetual ticker into the candidate-funnel shape. 1h change is not in the universe payload. */
@@ -114,7 +121,7 @@ interface ScanDeps {
 }
 
 export async function runScan(params: ScanParams, deps: ScanDeps = {}): Promise<{ status: number; body: ScanResponseBody | Record<string, unknown> }> {
-  const telemetry: RequestTelemetry = newTelemetry(deps.budget ?? 400);
+  const telemetry: RequestTelemetry = newTelemetry(deps.budget ?? scanBudget(params));
   return telemetryStore.run(telemetry, () => scanInner(params, deps, telemetry));
 }
 
@@ -164,7 +171,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
   }
 
   const spotCandidates = wantSpot && overview ? rankCandidates(overview.tickers, { deepScanCount: params.limit }) : [];
-  const futuresCandidates = wantFutures && futuresUniverse ? rankCandidates(futuresUniverse.tickers.map(futuresAsTicker), { deepScanCount: params.limit, seed: `futures:${new Date(now()).toISOString().slice(0, 10)}` }) : [];
+  const futuresCandidates = wantFutures && futuresUniverse ? rankCandidates(futuresUniverse.tickers.map(futuresAsTicker), { deepScanCount: provider?.exchange === "GATE" ? Math.min(params.limit, GATE_PERP_MAX_DEEP_SCAN) : params.limit, seed: `futures:${new Date(now()).toISOString().slice(0, 10)}` }) : [];
   const futuresBySymbol = new Map(futuresUniverse?.tickers.map((ticker) => [ticker.instrument.symbol, ticker]) ?? []);
   const spotBySymbol = new Map(overview?.tickers.map((ticker) => [ticker.symbol, ticker]) ?? []);
 
