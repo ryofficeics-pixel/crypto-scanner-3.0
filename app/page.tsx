@@ -156,7 +156,8 @@ function DirectionBadge({ result }: { result: ScanResult }) {
 
 function MarketBadge({ result }: { result: ScanResult }) {
   const perp = result.marketType === "USDT_PERPETUAL";
-  return <span className={`market-badge ${perp ? "market-perp" : "market-spot"}`}>{perp ? `Perp · ${readable(result.instrument?.exchange ?? "")}` : "Spot"}</span>;
+  const venue = result.instrument?.exchange;
+  return <span className={`market-badge ${perp ? "market-perp" : "market-spot"}`}>{perp ? `Perp · ${readable(venue ?? "")}` : venue === "GATE" ? "Spot · Gate" : "Spot"}</span>;
 }
 
 function ResultCard({ result }: { result: ScanResult }) {
@@ -176,6 +177,7 @@ function ResultCard({ result }: { result: ScanResult }) {
               <strong>{base}</strong><span>/USDT</span>
               <MarketBadge result={result} />
               <DirectionBadge result={result} />
+              {result.holding && <span className="market-badge holding-badge">Holding</span>}
               <span className={`status status-${result.status.toLowerCase()}`}>{readable(result.status)}</span>
             </div>
             <h2>{readable(result.setup.type)}{result.setup.experimental ? " (experimental)" : ""}</h2>
@@ -290,6 +292,7 @@ export default function Home() {
   const [setup, setSetup] = useState<"ALL" | SetupType>("ALL");
   const [minScore, setMinScore] = useState(0);
   const [validatedOnly, setValidatedOnly] = useState(false);
+  const [holdingsOnly, setHoldingsOnly] = useState(false);
   const [nextScanAt, setNextScanAt] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -339,14 +342,15 @@ export default function Home() {
     && (direction === "ALL" || (result.direction ?? "NEUTRAL") === direction)
     && (setup === "ALL" || result.setup.type === setup)
     && result.setup.qualityScore >= minScore
-    && (!validatedOnly || result.priceValidationStatus === "VALIDATED"));
+    && (!validatedOnly || result.priceValidationStatus === "VALIDATED")
+    && (!holdingsOnly || result.holding === true));
   const stale = data ? Date.now() - new Date(data.scannedAt).getTime() > STALE_AFTER_MS : false;
 
   return (
     <main>
       <header className="app-header">
         <div>
-          <h1>Crypto Scanner <span>3.0</span></h1>
+          <h1>Crypto Scanner <span>4.2</span></h1>
           <p>Evidence-based spot and perpetual research scanner{data?.signalVersion ? ` · signals ${data.signalVersion}` : ""}</p>
         </div>
         <button className="scan-button" type="button" onClick={() => runScan(market)} disabled={loading}>
@@ -401,6 +405,7 @@ export default function Home() {
                 </select>
               </label>
               <label className="checkbox"><input type="checkbox" checked={validatedOnly} onChange={(event) => setValidatedOnly(event.target.checked)} /> Validated price only</label>
+              <label className="checkbox"><input type="checkbox" checked={holdingsOnly} onChange={(event) => setHoldingsOnly(event.target.checked)} /> Holdings only</label>
             </div>
           </section>
           {visible.length > 0 ? (

@@ -2,9 +2,11 @@ import { getMarketOverview, getMultiTimeframeKlines, getSpotInstruments, KLINES_
 import { rankCandidates } from "../market/candidates";
 import { fetchGateTickers, validatePrice } from "../market/gate";
 import { errorCategory, errorMessage, MarketDataError, newTelemetry, telemetryStore, type Fetcher, type RequestTelemetry } from "../market/http";
-import { loadFuturesUniverse, type FuturesProviderPreference } from "../market/futures";
+import { gateUsdtProvider, loadFuturesUniverse, type FuturesProviderPreference } from "../market/futures";
+import { getGateSpotMultiTimeframe, getGateSpotSnapshot } from "../market/gate-spot";
+import { HOLDING_REASON, parseHoldings } from "./holdings";
 import type { FuturesProvider, FuturesTicker } from "../market/futures/types";
-import type { Candle, ErrorCategory, Instrument, MarketOverview, MarketTicker, MarketType, PriceValidation, SourceHealth, SourceStatus } from "../market/types";
+import type { Candle, ErrorCategory, Instrument, MarketOverview, MarketTicker, MarketType, PriceValidation, ScanCandidate, SourceHealth, SourceStatus } from "../market/types";
 import { computeMarketContext, scanPerpetual, scanSymbol, SIGNAL_VERSION, type MarketContext, type ScanResult } from "../scoring";
 import type { FundingRate } from "../futures";
 import { getNewListingAnnouncementsWithHealth, type ListingAnnouncement } from "../announcements";
@@ -107,6 +109,8 @@ interface ScanDeps {
   providers?: { binance: FuturesProvider; gate: FuturesProvider };
   now?: () => number;
   budget?: number;
+  /** Pinned holdings; defaults to env HOLDINGS or DEFAULT_HOLDINGS. */
+  holdings?: string[];
 }
 
 export async function runScan(params: ScanParams, deps: ScanDeps = {}): Promise<{ status: number; body: ScanResponseBody | Record<string, unknown> }> {
@@ -164,6 +168,52 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
   const futuresBySymbol = new Map(futuresUniverse?.tickers.map((ticker) => [ticker.instrument.symbol, ticker]) ?? []);
   const spotBySymbol = new Map(overview?.tickers.map((ticker) => [ticker.symbol, ticker]) ?? []);
 
+  // Pinned holdings bypass candidate selection (never validation). Venue is chosen per instrument and recorded in its identity.
+  const holdings = deps.holdings ?? parseHoldings();
+  const holdingSet = new Set(holdings);
+  const pin = (list: ScanCandidate[], ticker: MarketTicker, venueNote?: string) => {
+    const existing = list.find((candidate) => candidate.symbol === ticker.symbol);
+    const reasons = [HOLDING_REASON, ...(venueNote ? [venueNote] : [])];
+    if (existing) existing.candidateReasons = [...reasons, ...existing.candidateReasons.filter((reason) => !reasons.includes(reason))];
+    else list.push({ ...ticker, candidateReasons: [...reasons, `24h volume $${Math.round(ticker.quoteVolume).toLocaleString("en-US")}`], discoveryScore: 0 });
+  };
+  const gateSpotHoldings: string[] = [];
+  if (wantSpot && overview) {
+    for (const symbol of holdings) {
+      const ticker = spotBySymbol.get(symbol);
+      if (ticker) pin(spotCandidates, ticker);
+      else gateSpotHoldings.push(symbol);
+    }
+  }
+  // Perp holdings missing from the selected provider are loaded from Gate USDT perpetuals only (explicitly labelled).
+  type PerpJob = { candidate: ScanCandidate; ticker: FuturesTicker; provider: FuturesProvider };
+  const perpJobs: PerpJob[] = [];
+  const secondaryBySymbol = new Map<string, FuturesTicker>();
+  const holdingFailures: FailureDetail[] = [];
+  if (wantFutures && futuresUniverse && provider) {
+    const missing = holdings.filter((symbol) => !futuresBySymbol.has(symbol));
+    for (const symbol of holdings) {
+      const ticker = futuresBySymbol.get(symbol);
+      if (ticker) pin(futuresCandidates, futuresAsTicker(ticker));
+    }
+    const gateProvider = deps.providers?.gate ?? gateUsdtProvider;
+    if (missing.length > 0 && provider.exchange !== "GATE") {
+      const secondary = await gateProvider.loadUniverse(fetcher);
+      for (const ticker of secondary.tickers) secondaryBySymbol.set(ticker.instrument.symbol, ticker);
+    }
+    for (const symbol of missing) {
+      const ticker = secondaryBySymbol.get(symbol);
+      if (ticker) {
+        const candidates: ScanCandidate[] = [];
+        pin(candidates, futuresAsTicker(ticker), `${gateProvider.label} (not listed on ${provider.label})`);
+        perpJobs.push({ candidate: candidates[0], ticker, provider: gateProvider });
+      } else {
+        holdingFailures.push({ symbol, marketType: "USDT_PERPETUAL", category: "validation", message: `Holding not listed as a tradable USDT perpetual on ${provider.label}${provider.exchange !== "GATE" ? " or Gate" : ""}` });
+      }
+    }
+  }
+  if (provider) perpJobs.unshift(...futuresCandidates.map((candidate) => ({ candidate, ticker: futuresBySymbol.get(candidate.symbol)!, provider })));
+
   // Stage 2: metadata, cross-reference and market context.
   const [gate, spotInstruments, btc, eth] = await Promise.all([
     wantSpot ? fetchGateTickers(fetcher) : Promise.resolve({ prices: new Map<string, number>(), health: notConfigured }),
@@ -175,7 +225,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
   const ethContext = eth ? computeMarketContext(eth, "LONG") : null;
   const benchmark = btc ? { symbol: "BTCUSDT", ...btc } : null;
 
-  const failures: FailureDetail[] = [];
+  const failures: FailureDetail[] = [...holdingFailures];
   const spotFunnel: FunnelStats | null = wantSpot ? { eligible: overview?.tickers.length ?? 0, selected: spotCandidates.length, excludedByStatus: 0, scanned: 0, failed: 0, excludedExamples: [] } : null;
   const futuresFunnel: FunnelStats | null = wantFutures ? { eligible: futuresUniverse?.tickers.length ?? 0, selected: futuresCandidates.length, excludedByStatus: futuresUniverse?.excluded.length ?? 0, scanned: 0, failed: 0, excludedExamples: futuresUniverse?.excluded.slice(0, 10) ?? [] } : null;
 
@@ -191,17 +241,61 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
 
   // Breadth sample keyed by base symbol so combined mode does not double-count spot and perp of one asset.
   const samples = new Map<string, { h1: Candle[]; h4: Candle[] }>();
-  type Job = { marketType: "SPOT"; candidate: (typeof spotCandidates)[number] } | { marketType: "USDT_PERPETUAL"; candidate: (typeof futuresCandidates)[number] };
+  type Job =
+    | { marketType: "SPOT"; venue: "BINANCE"; symbol: string; candidate: ScanCandidate }
+    | { marketType: "SPOT"; venue: "GATE"; symbol: string }
+    | ({ marketType: "USDT_PERPETUAL"; symbol: string } & PerpJob);
   const jobs: Job[] = [
-    ...spotTargets.map((candidate) => ({ marketType: "SPOT" as const, candidate })),
-    ...futuresCandidates.map((candidate) => ({ marketType: "USDT_PERPETUAL" as const, candidate })),
+    ...spotTargets.map((candidate) => ({ marketType: "SPOT" as const, venue: "BINANCE" as const, symbol: candidate.symbol, candidate })),
+    ...gateSpotHoldings.map((symbol) => ({ marketType: "SPOT" as const, venue: "GATE" as const, symbol })),
+    ...perpJobs.map((job) => ({ marketType: "USDT_PERPETUAL" as const, symbol: job.candidate.symbol, ...job })),
   ];
 
   const settled = await mapWithConcurrency(jobs, CONCURRENCY, async (job): Promise<ScanResult | null> => {
-    const { candidate } = job;
+    const result = await runJob(job);
+    if (result && holdingSet.has(job.symbol)) {
+      result.holding = true;
+      if (!result.candidateReasons.includes(HOLDING_REASON)) result.candidateReasons = [HOLDING_REASON, ...result.candidateReasons];
+    }
+    return result;
+  });
+
+  async function runJob(job: Job): Promise<ScanResult | null> {
+    // Holdings that were not organically selected stay out of the breadth sample.
+    const sampleable = !holdingSet.has(job.symbol) || ("candidate" in job && job.candidate.discoveryScore > 0);
+    if (job.marketType === "SPOT" && job.venue === "GATE") {
+      const snapshot = await getGateSpotSnapshot(job.symbol, fetcher);
+      const candles = await getGateSpotMultiTimeframe(snapshot.instrument.nativeSymbol, fetcher);
+      const perp = futuresBySymbol.get(job.symbol) ?? secondaryBySymbol.get(job.symbol);
+      const reference = perp?.lastPrice ?? null;
+      const discrepancy = reference ? Math.abs(snapshot.lastPrice - reference) / reference : null;
+      if (discrepancy !== null && discrepancy > 0.03) throw new MarketDataError(`${job.symbol} Gate spot price diverges ${(discrepancy * 100).toFixed(2)}% from its perpetual`, "validation", "validation");
+      const priceValidation: PriceValidation = {
+        price: snapshot.lastPrice, priceSource: "gate_ticker", binancePrice: null, gatePrice: snapshot.lastPrice,
+        priceDiscrepancyPct: discrepancy, priceValidated: false, priceValidationStatus: "GATE_ONLY",
+      };
+      return scanSymbol(job.symbol, candles, {
+        priceChangePercent: snapshot.priceChangePercent24h,
+        quoteVolume: snapshot.quoteVolume24h,
+        livePrice: snapshot.lastPrice,
+        candidateReasons: [HOLDING_REASON, "Gate spot (not listed on Binance spot)", `24h volume $${Math.round(snapshot.quoteVolume24h).toLocaleString("en-US")}`],
+        priceValidation,
+      }, {
+        funding: perp ? toFundingSignal(job.symbol, perp.fundingRate, perp.fundingIntervalHours) : undefined,
+        marketContext: contexts.LONG,
+        side: "LONG",
+        marketType: "SPOT",
+        instrument: snapshot.instrument,
+        benchmark,
+        takerFeeRate: snapshot.takerFeeRate,
+        spreadBook: { bid: snapshot.bid, ask: snapshot.ask },
+        now: now(),
+      });
+    }
     if (job.marketType === "SPOT") {
+      const { candidate } = job;
       const candles = await getMultiTimeframeKlines(candidate.symbol, fetcher);
-      samples.set(candidate.symbol, { h1: candles.h1, h4: candles.h4 });
+      if (sampleable) samples.set(candidate.symbol, { h1: candles.h1, h4: candles.h4 });
       const priceValidation = validatePrice(candidate.lastPrice, gate.prices.get(candidate.symbol) ?? null, candles.h1);
       if (priceValidation.priceValidationStatus === "PRICE_MISMATCH") throw new MarketDataError(`${candidate.symbol} failed cross-exchange price validation`, "validation", "validation");
       if (priceValidation.priceValidationStatus === "NO_VALID_PRICE") throw new MarketDataError(`${candidate.symbol} has no trustworthy price`, "validation", "validation");
@@ -223,14 +317,14 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
         now: now(),
       });
     }
-    const ticker = futuresBySymbol.get(candidate.symbol)!;
+    const { candidate, ticker, provider: perpProvider } = job;
     const [m15, h1, h4] = await Promise.all([
-      provider!.getKlines(ticker.instrument, "15m", KLINES_LIMIT, fetcher),
-      provider!.getKlines(ticker.instrument, "1h", KLINES_LIMIT, fetcher),
-      provider!.getKlines(ticker.instrument, "4h", KLINES_LIMIT, fetcher),
+      perpProvider.getKlines(ticker.instrument, "15m", KLINES_LIMIT, fetcher),
+      perpProvider.getKlines(ticker.instrument, "1h", KLINES_LIMIT, fetcher),
+      perpProvider.getKlines(ticker.instrument, "4h", KLINES_LIMIT, fetcher),
     ]);
-    if (!samples.has(candidate.symbol)) samples.set(candidate.symbol, { h1, h4 });
-    const openInterest = await provider!.getOpenInterestHistory(ticker.instrument, 25, fetcher).catch(() => null);
+    if (sampleable && !samples.has(candidate.symbol)) samples.set(candidate.symbol, { h1, h4 });
+    const openInterest = await perpProvider.getOpenInterestHistory(ticker.instrument, 25, fetcher).catch(() => null);
     const check = validateFuturesPrice(ticker);
     if (!check.ok) throw new MarketDataError(`${candidate.symbol} perpetual last price diverges ${((check.divergence ?? 0) * 100).toFixed(2)}% from mark`, "validation", "validation");
     const priceValidation: PriceValidation = {
@@ -268,7 +362,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
       result.setup.warnings.push(`Perpetual trades ${derivatives.spotPerpPremiumPct.toFixed(2)}% from Binance spot (unsynchronized snapshots)`);
     }
     return result;
-  });
+  }
 
   const results: ScanResult[] = [];
   settled.forEach((item, index) => {
@@ -277,7 +371,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
     if (item.status === "fulfilled") {
       if (item.value) { results.push(item.value); if (funnel) funnel.scanned++; }
     } else {
-      failures.push(failure(job.candidate.symbol, job.marketType, item.reason));
+      failures.push(failure(job.symbol, job.marketType, item.reason));
       if (funnel) funnel.failed++;
     }
   });

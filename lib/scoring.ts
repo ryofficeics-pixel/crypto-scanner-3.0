@@ -146,6 +146,8 @@ export interface ScanResult {
   derivatives?: DerivativesContext | null;
   /** The opposite-direction analysis summary for perpetuals (no plan). */
   alternative?: { direction: AnalysisSide; setup: SetupType; qualityScore: number; tier: Tier } | null;
+  /** Pinned holding (configured watchlist): deep-scanned regardless of the candidate funnel. */
+  holding?: boolean;
 }
 
 interface ScanMeta {
@@ -563,7 +565,7 @@ export function scanSymbol(
   const coreFamilies: Array<keyof EvidenceFamilies> = ["structure", "trend", "momentum", "participation", "meanReversion"];
   const coreMissing = coreFamilies.filter((family) => statuses[family].status === "MISSING");
   if (coreMissing.length >= 2) blockers.push(`Insufficient evidence coverage: ${coreMissing.join(", ")} missing`);
-  if (marketType === "SPOT" && (validation.priceValidationStatus === "GATE_UNAVAILABLE" || validation.priceValidationStatus === "BINANCE_ONLY")) warnings.push("Cross-exchange price validation is unavailable");
+  if (marketType === "SPOT" && (validation.priceValidationStatus === "GATE_UNAVAILABLE" || validation.priceValidationStatus === "BINANCE_ONLY" || validation.priceValidationStatus === "GATE_ONLY")) warnings.push("Cross-exchange price validation is unavailable");
   if (context.riskMode === "RISK_OFF" && symbol !== "BTCUSDT") warnings.push(`BTC context is risk-off for altcoin ${sideLabel}`);
   if (context.available === false) warnings.push("BTC market context unavailable; context family scored below neutral");
   if (funding?.signal === "extreme_short" && evidence.structure < 0.65) warnings.push(`${short ? "Positive" : "Negative"} funding is unconfirmed by ${short ? "bearish" : "bullish"} structure`);

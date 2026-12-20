@@ -6,12 +6,13 @@ import { mockMarket } from "../tests/mock-market";
 (async () => {
   const now = Date.UTC(2026, 11, 19, 12);
   for (const market of ["spot", "futures", "combined"] as const) {
-    const { fetcher } = mockMarket({ symbols: 30 }, now);
-    const { body } = await runScan({ market, limit: 20, futuresProvider: "auto" }, { fetcher, now: () => now });
+    const holdings = ["ZEREBROUSDT", "EVAAUSDT"];
+    const { fetcher } = mockMarket({ symbols: 30, gateOnly: holdings }, now);
+    const { body } = await runScan({ market, limit: 20, futuresProvider: "auto" }, { fetcher, now: () => now, holdings });
     // UI fixture only: synthetic candles rarely produce actionable plans, so mark one spot LONG and one perp SHORT
     // to exercise rendering. These are not scanner outputs and must not be used to evaluate signals.
     const scan = body as { results: Array<Record<string, any>> };
-    const spot = scan.results.find((result) => result.marketType === "SPOT");
+    const spot = scan.results.find((result) => result.marketType === "SPOT" && !result.holding);
     if (spot) Object.assign(spot, { direction: "LONG", status: "READY", tier: "A", lifecycle: "TRIGGERED", entryType: "MARKET", entryTriggered: true, setup: { ...spot.setup, direction: "LONG", blockers: [] } });
     const perp = scan.results.find((result) => result.marketType === "USDT_PERPETUAL");
     if (perp) {

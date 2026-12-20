@@ -1,4 +1,4 @@
-# Crypto Scanner 3.0 (engine v6.0.0)
+# Crypto Scanner 4.2 (engine v6.0.0)
 
 Research scanner for Binance spot and USDT perpetuals (Binance USD-M or Gate fallback). Ranks setups from completed public candles with transparent evidence, costs, and data health.
 
@@ -9,6 +9,8 @@ Quick start
 npm ci
 npm run dev        # http://localhost:3000
 ```
+Pinned holdings: ZEREBRO, EVAA (Gate spot + Gate USDT perps; env `HOLDINGS`).
+
 API: `GET /api/scan?market=spot|futures|combined&limit=20..35&futuresProvider=auto|binance|gate`
 
 Verify

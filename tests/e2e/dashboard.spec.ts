@@ -107,3 +107,18 @@ test("no horizontal overflow and 44px touch targets", async ({ page }) => {
   const small = await page.locator("button").evaluateAll((buttons) => buttons.filter((button) => { const r = button.getBoundingClientRect(); return r.height > 0 && r.height < 44; }).length);
   expect(small).toBe(0);
 });
+
+test("title shows version 4.2 and pinned holdings are badged and filterable", async ({ page }) => {
+  await mockScan(page);
+  await page.goto("/");
+  await expect(page).toHaveTitle("Crypto Scanner 4.2");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("4.2");
+  await expect(page.locator(".holding-badge").first()).toBeVisible();
+  await page.getByLabel("Holdings only").check();
+  const cards = page.locator(".result-card");
+  await expect(cards.first()).toBeVisible();
+  const total = await cards.count();
+  expect(total).toBeGreaterThan(0);
+  expect(await page.locator(".result-card .holding-badge").count()).toBe(total);
+  await expect(page.getByText("Spot · Gate").first()).toBeVisible();
+});

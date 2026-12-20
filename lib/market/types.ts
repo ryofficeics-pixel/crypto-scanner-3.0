@@ -105,7 +105,7 @@ export interface ScanCandidate extends MarketTicker {
   discoveryScore: number;
 }
 
-export type PriceSource = "binance_ticker" | "completed_candle" | "futures_last" | "none";
+export type PriceSource = "binance_ticker" | "gate_ticker" | "completed_candle" | "futures_last" | "none";
 export type PriceValidationStatus =
   | "VALIDATED"
   | "BINANCE_ONLY"
@@ -113,7 +113,9 @@ export type PriceValidationStatus =
   | "PRICE_MISMATCH"
   | "NO_VALID_PRICE"
   /** Perpetual: last price could not be checked against mark price. */
-  | "MARK_UNAVAILABLE";
+  | "MARK_UNAVAILABLE"
+  /** Spot holding priced from Gate only (not listed on Binance spot): no independent cross-check. */
+  | "GATE_ONLY";
 
 export interface PriceValidation {
   price: number | null;

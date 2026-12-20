@@ -15,6 +15,7 @@ Backward compatibility: v5 fields kept (`symbolCount`, `candidateCount`, `failur
 - `setup.evidenceDetail[]`: `{family, score, weight, contribution, status OK|PARTIAL|MISSING, note, group}`; `setup.evidenceCoverage` (core families present / 5); `setup.experimental`; `setup.scoreExplanation`; `setup.warnings[]`, `setup.blockers[]`.
 - Plan: existing `entry`, `stopLoss`, `takeProfit1/2`, gross `riskRewardT1/T2` + new `stopBasis`, `targetBasis`, `netRiskRewardT1`, `costs` (fees, slippage, expected funding).
 - `derivatives` (perps): funding, mark/index basis, last/mark divergence, spot-perp premium, OI 4h/24h change, interpretations, `missing[]`.
+- `holding` (pinned holding, 6.1.0). Gate-only spot holdings: `instrument.exchange: GATE`, `priceSource: gate_ticker`, `priceValidationStatus: GATE_ONLY` (no independent cross-check → `DEGRADED_DATA` if otherwise actionable; rejected if Gate spot diverges > 3% from its perpetual).
 - `volatility`, `relativeStrength`, `signalVersion`, `signalId` (FNV hash), `signalTime`, `alternative` (other direction: setup, score, tier).
 
 ## Semantics

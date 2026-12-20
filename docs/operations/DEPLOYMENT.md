@@ -13,7 +13,7 @@ npm ci && npm run typecheck && npm test && npm run build && npx playwright insta
 
 Vercel
 - Framework: Next.js; `vercel.json` sets `app/api/scan/route.ts` `maxDuration: 60`.
-- Env (optional, non-secret): `FUTURES_PROVIDER=auto|binance|gate`. Default `auto`.
+- Env (optional, non-secret): `FUTURES_PROVIDER=auto|binance|gate` (default `auto`); `HOLDINGS=ZEREBROUSDT,EVAAUSDT` (default; comma list, max 10, empty disables).
 - No secrets or keys required.
 - Region note: `fapi.binance.com` returns HTTP 451 from US regions → `auto` falls back to Gate. To use Binance USD-M, deploy to a permitted region and verify `sourceHealth.futures`.
 

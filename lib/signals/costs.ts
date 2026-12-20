@@ -32,8 +32,8 @@ export function buildCostModel(input: {
 }): CostModel {
   const notes: string[] = [];
   const holding = input.holdingHours ?? DEFAULT_HOLDING_HOURS;
-  const fee = input.marketType === "SPOT" ? SPOT_TAKER_FEE : input.takerFeeRate ?? 0.0005;
-  if (input.marketType === "SPOT") notes.push("Spot taker fee 0.10% per side (VIP0, no fee-token discount)");
+  const fee = input.marketType === "SPOT" ? input.takerFeeRate ?? SPOT_TAKER_FEE : input.takerFeeRate ?? 0.0005;
+  if (input.marketType === "SPOT") notes.push(input.takerFeeRate ? `Spot taker fee ${(fee * 100).toFixed(2)}% per side (venue pair metadata)` : "Spot taker fee 0.10% per side (VIP0, no fee-token discount)");
   else notes.push(`Perpetual taker fee ${(fee * 100).toFixed(3)}% per side${input.takerFeeRate ? " (provider contract metadata)" : " (default)"}`);
   const halfSpread = input.spreadPct !== null && input.spreadPct !== undefined ? input.spreadPct / 100 / 2 : null;
   const slippage = Math.max(DEFAULT_SLIPPAGE, halfSpread ?? 0);

@@ -312,3 +312,5 @@ code { font-size: 0.85em; }
   .stat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .source-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.holding-badge { color: #fbbf24; border-color: #fbbf24; font-weight: 600; }

@@ -13,6 +13,7 @@ Rules
 - Do not change signal semantics, weights, thresholds, or API contracts silently: bump `SIGNAL_VERSION`, update `docs/architecture/*` and `docs/CHANGELOG.md`.
 - Spot is LONG-only. Perps may be LONG/SHORT; SHORT reuses LONG logic via `invertCandles`.
 - Production and research must call the same engine functions.
+- Pinned holdings (`lib/scan/holdings.ts`, env `HOLDINGS`) bypass candidate selection only, never validation.
 - No new infra (DB, Redis, queues, workers, WebSockets) or paid APIs.
 - No force-push. No secrets.
 

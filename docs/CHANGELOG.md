@@ -1,5 +1,18 @@
 # Changelog
 
+## 6.1.0 — 2026-12-20 (UI label 4.2)
+Added
+- Pinned holdings `ZEREBROUSDT`, `EVAAUSDT` (env `HOLDINGS` overrides; empty disables). Always deep-scanned in every requested market; bypass candidate selection only, never validation.
+- Gate spot adapter (`lib/market/gate-spot.ts`) used only for holdings not listed on Binance spot.
+- Perp holdings missing from the selected provider are loaded from Gate USDT perps and labelled in `candidateReasons`.
+- `ScanResult.holding`; `PriceValidationStatus` `GATE_ONLY`; `PriceSource` `gate_ticker` (additive).
+- UI: title "Crypto Scanner 4.2", Holding badge, "Spot · Gate" badge, "Holdings only" filter.
+Changed
+- Spot cost model uses venue pair fee when provided (Gate spot 0.20%); Binance spot unchanged at 0.10%.
+- Holdings not organically selected are excluded from breadth samples.
+Unchanged
+- Signal formulas, weights, thresholds (`SIGNAL_VERSION` v6.0.0).
+
 ## 6.0.0 — 2026-12-19
 Added
 - USDT perpetual market (Binance USD-M → Gate USDT fallback); `market=spot|futures|combined`.
