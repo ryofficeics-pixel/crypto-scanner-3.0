@@ -2,7 +2,7 @@
 
 ## 6.10.0 — 2026-12-24 · `SIGNAL_VERSION` v6.1.1 (inputs corrected; rules, weights and thresholds unchanged)
 Fixed: signal inputs
-- Binance USD-M funding interval was hardcoded to 8h. In a production scan 39 of 62 perps settled more often, so funding cost and crowding were understated 2–8×. Now read from `/fapi/v1/fundingInfo`; unknown or contradicted intervals leave funding evidence MISSING and degrade the provider.
+- Binance USD-M funding interval was hardcoded to 8h. In a production scan 39 of 62 perps settled more often, so funding cost and crowding were understated at least 2×. Now read from `/fapi/v1/fundingInfo`; unknown or contradicted intervals leave funding evidence MISSING and degrade the provider.
 - Spot universe: 200 delisted/halted pairs (24h window older than 2h) and 131 tokenized stocks ("bStocks") no longer take deep-scan slots or count in breadth. Pinned holdings are unaffected.
 - `JUP`, `SYRUP` and `UP` were dropped as "leveraged tokens" (suffix match). Only real leveraged-token names are dropped now.
 - Stablecoins `U`, `RWUSD`, `KGST` excluded. Gate stock/index/metal/forex/commodity contracts excluded from the perp fallback. Non-ASCII Binance perps excluded, as on every other market.
