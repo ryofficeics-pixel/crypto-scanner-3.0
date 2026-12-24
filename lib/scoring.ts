@@ -246,6 +246,15 @@ const MIRROR_PATTERN: Record<PatternResult["type"], PatternResult["type"]> = {
   triangle_compression: "triangle_compression",
   none: "none",
 };
+const MIRROR_WORDS: Array<[string, string]> = [["Double bottom", "Double top"], ["Inverse H&S", "H&S"], ["ascending wedge", "descending wedge"]];
+/** Patterns of a SHORT are detected on reciprocal prices: name what the real chart shows. */
+export function mirrorPatternText(text: string): string {
+  for (const [a, b] of MIRROR_WORDS) {
+    if (text.startsWith(a)) return b + text.slice(a.length);
+    if (text.startsWith(b)) return a + text.slice(b.length);
+  }
+  return text;
+}
 const BEARISH_PATTERNS = new Set<PatternResult["type"]>(["double_top", "head_and_shoulders", "ascending_wedge"]);
 
 function mirrorEvent(event: string): string {
@@ -747,7 +756,7 @@ export function scanSymbol(
     priceDiscrepancyPct: validation.priceDiscrepancyPct,
     tickerLastPrice: validation.binancePrice,
     candlePolicy: "completed_only",
-    pattern: short ? { ...pattern, type: MIRROR_PATTERN[pattern.type], bearish: BEARISH_PATTERNS.has(MIRROR_PATTERN[pattern.type]) } : pattern,
+    pattern: short ? { ...pattern, type: MIRROR_PATTERN[pattern.type], description: mirrorPatternText(pattern.description), bearish: BEARISH_PATTERNS.has(MIRROR_PATTERN[pattern.type]) } : pattern,
     signalVersion: SIGNAL_VERSION,
     signalId: stableId(`${SIGNAL_VERSION}|${exchange}:${marketType}:${symbol}|${side}|${type}|${signalTime}`),
     signalTime,

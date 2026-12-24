@@ -10,6 +10,8 @@ import { dailyFunding, evaluateCarry, getCarrySignal } from "@/lib/strategies/ca
 import { buildDerivativesContext } from "@/lib/signals/derivatives";
 import { parseHash } from "@/components/scanner/hooks";
 import { isScanResponse } from "@/components/scanner/payload";
+import { mirrorPatternText, scanSymbol } from "@/lib/scoring";
+import { makeCandles } from "../helpers";
 import spot from "../e2e/fixtures/scan-spot.json";
 import futures from "../e2e/fixtures/scan-futures.json";
 import combined from "../e2e/fixtures/scan-combined.json";
@@ -135,5 +137,25 @@ describe("spot and perp universes hold live crypto only", () => {
       expect(fallback.symbols.has("BNBUSDT")).toBe(false);
       expect(fallback.health.state).toBe("degraded");
     }
+  });
+});
+
+describe("short-side pattern text", () => {
+  it("names the real pattern, not its mirror image", () => {
+    const pairs = [["Double bottom forming", "Double top forming"], ["Inverse H&S confirmed", "H&S confirmed"], ["descending wedge failed", "ascending wedge failed"]];
+    for (const [a, b] of pairs) { expect(mirrorPatternText(a)).toBe(b); expect(mirrorPatternText(b)).toBe(a); }
+    for (const same of ["triangle compression forming", "No confirmed chart pattern"]) expect(mirrorPatternText(same)).toBe(same);
+  });
+  it("type and text agree on every short result", () => {
+    const NAME: Record<string, RegExp> = { double_top: /^double top/i, double_bottom: /^double bottom/i, head_and_shoulders: /^H&S/, inverse_head_and_shoulders: /^Inverse H&S/, ascending_wedge: /^ascending/, descending_wedge: /^descending/ };
+    let checked = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const candles = makeCandles(250, 50 + seed, 0.0004, 0.012 + (seed % 5) * 0.01);
+      const result = scanSymbol("TESTUSDT", { m15: candles, h1: candles, h4: candles }, { priceChangePercent: 0, quoteVolume: 1e7, candidateReasons: [], livePrice: candles.at(-1)!.close }, { side: "SHORT", marketType: "USDT_PERPETUAL" });
+      if (!result || !NAME[result.pattern.type]) continue;
+      expect(result.pattern.description).toMatch(NAME[result.pattern.type]);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
   });
 });

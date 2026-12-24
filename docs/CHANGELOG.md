@@ -14,6 +14,7 @@ Fixed: app
 - A malformed `#/…/asset/%…` link crashed the app.
 - Holdings, BTC daily trend and carry were loaded once and never again. They now refresh (5 min / 30 min / 30 min), retry a minute after a failure, and Scan also refreshes holdings. Returning to the app or going back online refreshes overdue data. All follow the auto-refresh setting, except the retry of a failed scan when back online.
 - Listing announcements always failed (HTTP 400: page size 30 is not accepted), which kept spot scans permanently "Degraded".
+- SHORT results described the mirror image of their chart pattern (type "head and shoulders", text "Inverse H&S"). Text only.
 - "Disagreement" between Binance and Gate prices was shown 100× too small.
 Added
 - `sourceHealth.tokenizedStocks` (additive): `degraded` when the tag source fails and the built-in list of 2026-12-24 is used.
