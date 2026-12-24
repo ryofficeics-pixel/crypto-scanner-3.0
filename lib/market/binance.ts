@@ -2,6 +2,7 @@ import { rankCandidates, type CandidateOptions } from "./candidates";
 import { errorCategory, errorMessage, fetchJson, type Fetcher } from "./http";
 import type { Candle, Instrument, KlineInterval, MarketOverview, MarketTicker, ScanCandidate, SourceStatus } from "./types";
 import { isUsdtSymbol } from "./types";
+import { isLeveragedToken } from "./futures/types";
 
 const BASE_URL = "https://data-api.binance.vision";
 /**
@@ -11,9 +12,12 @@ const BASE_URL = "https://data-api.binance.vision";
 export const STABLE_BASES = new Set([
   "USDC", "FDUSD", "TUSD", "BUSD", "DAI", "USDP", "EUR", "EURI", "AEUR", "USD1", "RLUSD", "PYUSD", "USDE", "USDS",
   "XUSD", "BFUSD", "FRAX", "GUSD", "LUSD", "UST", "USTC", "SUSD", "USDD", "USDJ", "PAX", "TRY", "BRL", "GBP", "AUD", "USDT",
+  "U", "RWUSD", "KGST",
 ]);
 const STABLES = new Set([...STABLE_BASES].map((base) => `${base}USDT`));
 const ROLLING_BATCH = 100;
+/** Binance keeps the last 24h row of delisted pairs. Live pairs were at most 40 minutes old, dead ones days. */
+const MAX_TICKER_AGE_MS = 2 * 3_600_000;
 export const KLINES_LIMIT = 250;
 
 function finitePositive(value: unknown): number | null {
@@ -31,7 +35,7 @@ function parseTicker(item: unknown): Omit<MarketTicker, "shortTermChangePercent"
     ? Number(row.priceChangePercent)
     : NaN;
   if (!symbol.endsWith("USDT") || !lastPrice || !quoteVolume || !Number.isFinite(change)) return null;
-  if (STABLES.has(symbol) || /(UP|DOWN|BULL|BEAR)USDT$/.test(symbol)) return null;
+  if (STABLES.has(symbol) || isLeveragedToken(symbol.slice(0, -4))) return null;
   return { symbol, lastPrice, quoteVolume, priceChangePercent: change };
 }
 
@@ -73,7 +77,7 @@ async function getRollingChanges(symbols: string[], fetcher: Fetcher): Promise<{
  * `rolling1h: false` skips the 1h-change batches (one heavy request per 100 symbols) for callers that do not rank spot
  * candidates; `shortTermChangePercent` is then null, never estimated.
  */
-export async function getMarketOverview(fetcher: Fetcher = fetch, options: { rolling1h?: boolean } = {}): Promise<MarketOverview> {
+export async function getMarketOverview(fetcher: Fetcher = fetch, options: { rolling1h?: boolean; now?: number } = {}): Promise<MarketOverview> {
   const payload = await fetchJson(`${BASE_URL}/api/v3/ticker/24hr`, {
     source: "Binance 24h tickers",
     timeoutMs: 6_000,
@@ -82,6 +86,7 @@ export async function getMarketOverview(fetcher: Fetcher = fetch, options: { rol
   });
   if (!Array.isArray(payload)) throw new Error("Binance ticker payload was not an array");
 
+  const oldest = (options.now ?? Date.now()) - MAX_TICKER_AGE_MS;
   const bySymbol = new Map<string, Omit<MarketTicker, "shortTermChangePercent">>();
   let malformed = 0;
   let duplicates = 0;
@@ -90,7 +95,9 @@ export async function getMarketOverview(fetcher: Fetcher = fetch, options: { rol
     const symbol = typeof (item as Record<string, unknown>).symbol === "string"
       ? (item as Record<string, unknown>).symbol as string
       : "";
-    if (symbol && (!symbol.endsWith("USDT") || STABLES.has(symbol) || /(UP|DOWN|BULL|BEAR)USDT$/.test(symbol))) continue;
+    if (symbol && (!symbol.endsWith("USDT") || STABLES.has(symbol) || isLeveragedToken(symbol.slice(0, -4)))) continue;
+    const closeTime = Number((item as Record<string, unknown>).closeTime);
+    if (Number.isFinite(closeTime) && closeTime < oldest) continue; // delisted or halted: its "24h" change is days old
     const ticker = parseTicker(item);
     if (!ticker) {
       const row = item as Record<string, unknown>;

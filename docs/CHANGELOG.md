@@ -1,5 +1,23 @@
 # Changelog
 
+## 6.10.0 — 2026-12-24 · `SIGNAL_VERSION` v6.1.1 (inputs corrected; rules, weights and thresholds unchanged)
+Fixed: signal inputs
+- Binance USD-M funding interval was hardcoded to 8h. In a production scan 39 of 62 perps settled more often, so funding cost and crowding were understated 2–8×. Now read from `/fapi/v1/fundingInfo`; unknown or contradicted intervals leave funding evidence MISSING and degrade the provider.
+- Spot universe: 200 delisted/halted pairs (24h window older than 2h) and 131 tokenized stocks ("bStocks") no longer take deep-scan slots or count in breadth. Pinned holdings are unaffected.
+- `JUP`, `SYRUP` and `UP` were dropped as "leveraged tokens" (suffix match). Only real leveraged-token names are dropped now.
+- Stablecoins `U`, `RWUSD`, `KGST` excluded. Gate stock/index/metal/forex/commodity contracts excluded from the perp fallback. Non-ASCII Binance perps excluded, as on every other market.
+Fixed: funding carry (`carry-1.0.1`)
+- Settlements stamped a few ms after 00:00 UTC were counted in the wrong day. History was 30 days, too short for the entry/exit memory. Replay of 25 perps, 2023-01 → 2026-11 (34,070 symbol-days): 402 and 795 wrong states respectively.
+- `stateKnown: false` ("Unknown") when the history holds neither an entry nor an exit. A missing old day no longer rejects the symbol; nothing before it is used.
+Fixed: app
+- An unreadable cached scan crashed every page load until site data was cleared. Cached and fetched scans are now checked; bad ones are discarded. New crash screen clears cached scans.
+- A malformed `#/…/asset/%…` link crashed the app.
+- Holdings, BTC daily trend and carry were loaded once and never again. They now refresh (5 min / 30 min / 30 min), retry a minute after a failure, and Scan also refreshes holdings. Returning to the app or going back online refreshes overdue data. All follow the auto-refresh setting, except the retry of a failed scan when back online.
+- Listing announcements always failed (HTTP 400: page size 30 is not accepted), which kept spot scans permanently "Degraded".
+- "Disagreement" between Binance and Gate prices was shown 100× too small.
+Added
+- `sourceHealth.tokenizedStocks` (additive): `degraded` when the tag source fails and the built-in list of 2026-12-24 is used.
+
 ## 6.9.2 — 2026-12-24 · performance only, `SIGNAL_VERSION` unchanged (v6.1.0)
 Changed
 - Indicator kernel rewritten without `technicalindicators` (now dev-only). Output bit-identical; indicator time −95%, backtests ~20× faster.

@@ -19,7 +19,7 @@ import type { DerivativesContext } from "./signals/derivatives";
  * tier capped at B), evidence detail/coverage, cost model and net R:R, plan validation, and a below-neutral
  * value for missing BTC context. LONG evidence formulas, weights and tier thresholds are unchanged from v5.0.0.
  */
-export const SIGNAL_VERSION = "v6.1.0";
+export const SIGNAL_VERSION = "v6.1.1";
 export type Tier = "S" | "A" | "B" | "NONE";
 export type SetupType = "TREND_PULLBACK" | "BREAKOUT_CONTINUATION" | "LIQUIDITY_SWEEP_REVERSAL" | "MEAN_REVERSION" | "EARLY_MOMENTUM" | "VOLATILITY_EXPANSION" | "NEW_LISTING" | "NO_VALID_SETUP";
 export type SignalDirection = "LONG" | "SHORT" | "NEUTRAL";

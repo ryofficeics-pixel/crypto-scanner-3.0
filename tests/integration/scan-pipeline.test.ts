@@ -128,6 +128,20 @@ describe("scan pipeline with mocked providers", () => {
     expect(only.requestStats.total).toBeLessThan(full.requestStats.total);
   }, 30_000);
 
+  it("tokenized stocks never take a scan slot or count in breadth, but a pinned one is still scanned", async () => {
+    const swap = (fetcher: ReturnType<typeof mockMarket>["fetcher"]) => async (input: RequestInfo | URL) => {
+      const response = await fetcher(String(input).replaceAll("NVDABUSDT", "C2XUSDT"));
+      return new Response((await response.text()).replaceAll("C2XUSDT", "NVDABUSDT").replaceAll("C2X_USDT", "NVDAB_USDT"), { status: response.status });
+    };
+    const scan = (await runScan(spot, { fetcher: swap(mockMarket().fetcher), holdings: [] })).body as ScanResponseBody;
+    expect(scan.results.some((result) => result.symbol === "NVDABUSDT")).toBe(false);
+    expect(scan.candidateUniverseCount).toBe(39);
+    expect(scan.breadth?.universe.universeCount).toBe(39);
+    expect(scan.sourceHealth.tokenizedStocks?.state).toBe("degraded"); // the mock has no product list
+    const pinned = (await runScan(spot, { fetcher: swap(mockMarket().fetcher), holdings: ["NVDABUSDT"] })).body as ScanResponseBody;
+    expect(pinned.results.find((result) => result.symbol === "NVDABUSDT")?.holding).toBe(true);
+  }, 30_000);
+
   it("stops at the request budget instead of hammering providers", async () => {
     const { fetcher, stats } = mockMarket();
     const { body } = await runScan(spot, { fetcher, budget: 30 });

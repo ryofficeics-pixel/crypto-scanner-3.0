@@ -66,9 +66,13 @@ export function positiveNumber(value: unknown): number | null {
   return number !== null && number > 0 ? number : null;
 }
 
+/** Binance-style leveraged tokens: a listed underlying plus a suffix. A bare suffix match would also drop JUP, SYRUP and UP. */
+const LEVERAGED_TOKEN_RE = /^(1INCH|AAVE|ADA|BCH|BNB|BTC|DOT|EOS|ETH|FIL|LINK|LTC|SUSHI|SXP|TRX|UNI|XLM|XRP|XTZ|YFI)?(BULL|BEAR)$|^(1INCH|AAVE|ADA|BCH|BNB|BTC|DOT|EOS|ETH|FIL|LINK|LTC|SUSHI|SXP|TRX|UNI|XLM|XRP|XTZ|YFI)(UP|DOWN)$/;
+export const isLeveragedToken = (base: string): boolean => LEVERAGED_TOKEN_RE.test(base);
+
 /** Same base exclusions as spot: stablecoins and leveraged tokens are not opportunities. */
 export function excludedBase(base: string, stableBases: Set<string>): string | null {
   if (stableBases.has(base)) return "stablecoin base asset";
-  if (/(UP|DOWN|BULL|BEAR)$/.test(base) && base.length > 4) return "leveraged token";
+  if (isLeveragedToken(base)) return "leveraged token";
   return null;
 }

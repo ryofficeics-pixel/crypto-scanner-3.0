@@ -44,6 +44,8 @@ export interface SourceHealth {
   gateFutures?: SourceStatus;
   /** BTC daily candles for the spot BTC SMA100 gate (v6.1.0). Failed → spot signals are blocked. */
   btcDaily?: SourceStatus;
+  /** Tokenized-stock tags used to keep spot crypto-only (6.10.0). Degraded → dated built-in list. */
+  tokenizedStocks?: SourceStatus;
 }
 
 export type MarketType = "SPOT" | "USDT_PERPETUAL";

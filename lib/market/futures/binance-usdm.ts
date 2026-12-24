@@ -1,6 +1,6 @@
 import { INTERVAL_MS, parseCandle, sanitizeCandles, STABLE_BASES } from "../binance";
 import { errorCategory, errorMessage, fetchJson, type Fetcher } from "../http";
-import type { Candle, Instrument, KlineInterval } from "../types";
+import { isUsdtSymbol, type Candle, type Instrument, type KlineInterval } from "../types";
 import { excludedBase, finiteNumber, positiveNumber, type FundingPoint, type FuturesProvider, type FuturesTicker, type FuturesUniverse, type OpenInterestPoint } from "./types";
 
 /**
@@ -24,6 +24,7 @@ export function parseBinanceFuturesInstrument(row: unknown): { instrument: Instr
   if (item.quoteAsset !== "USDT" || item.marginAsset !== "USDT") return { instrument: null, reason: "not USDT-settled", symbol };
   if (item.status !== "TRADING") return { instrument: null, reason: `status ${String(item.status)}`, symbol };
   if (typeof item.baseAsset !== "string") return { instrument: null, reason: "malformed", symbol };
+  if (!isUsdtSymbol(`${item.baseAsset}USDT`)) return { instrument: null, reason: "unsupported symbol characters", symbol };
   const excluded = excludedBase(item.baseAsset, STABLE_BASES);
   if (excluded) return { instrument: null, reason: excluded, symbol };
   return {
@@ -61,11 +62,28 @@ function rowsBySymbol(payload: unknown, label: string): Map<string, Record<strin
   return map;
 }
 
-export function buildBinanceUniverse(exchangeInfo: unknown, tickers: unknown, premium: unknown): Omit<FuturesUniverse, "health"> & { malformed: number } {
+const HOUR = 3_600_000;
+/** `/fapi/v1/fundingInfo` lists only contracts whose funding terms were adjusted; every other contract settles every 8h. */
+const DEFAULT_FUNDING_HOURS = 8;
+
+/**
+ * Settlement interval of one contract, or null (funding evidence missing) when it is unknown or
+ * contradicted by the next settlement time. Settlements fall on UTC multiples of the interval.
+ */
+function fundingInterval(row: Record<string, unknown> | undefined, nextFundingTime: number | null): number | null {
+  const hours = row ? positiveNumber(row.fundingIntervalHours) : DEFAULT_FUNDING_HOURS;
+  if (hours === null) return null;
+  if (nextFundingTime !== null && Math.round(nextFundingTime / 60_000) * 60_000 % (hours * HOUR) !== 0) return null;
+  return hours;
+}
+
+/** `fundingInfo` null = request failed: every interval is then unknown, never assumed. */
+export function buildBinanceUniverse(exchangeInfo: unknown, tickers: unknown, premium: unknown, fundingInfo: unknown): Omit<FuturesUniverse, "health"> & { malformed: number } {
   const symbols = exchangeInfo && typeof exchangeInfo === "object" ? (exchangeInfo as Record<string, unknown>).symbols : null;
   if (!Array.isArray(symbols)) throw new Error("futures exchangeInfo had no symbols array");
   const tickerRows = rowsBySymbol(tickers, "futures 24h ticker");
   const premiumRows = rowsBySymbol(premium, "futures premium index");
+  const fundingRows = Array.isArray(fundingInfo) ? rowsBySymbol(fundingInfo, "futures funding info") : null;
   const excluded: FuturesUniverse["excluded"] = [];
   const result: FuturesTicker[] = [];
   let malformed = 0;
@@ -82,14 +100,15 @@ export function buildBinanceUniverse(exchangeInfo: unknown, tickers: unknown, pr
       continue;
     }
     const funding = finiteNumber(prem?.lastFundingRate);
+    const nextFundingTime = positiveNumber(prem?.nextFundingTime);
     result.push({
       instrument: parsed.instrument,
       lastPrice,
       markPrice: positiveNumber(prem?.markPrice),
       indexPrice: positiveNumber(prem?.indexPrice),
       fundingRate: funding,
-      nextFundingTime: positiveNumber(prem?.nextFundingTime),
-      fundingIntervalHours: 8,
+      nextFundingTime,
+      fundingIntervalHours: fundingRows ? fundingInterval(fundingRows.get(parsed.instrument.nativeSymbol), nextFundingTime) : null,
       quoteVolume24h: quoteVolume,
       priceChangePercent24h: change,
       bid: null,
@@ -109,19 +128,25 @@ export const binanceUsdmProvider: FuturesProvider = {
     const startedAt = Date.now();
     try {
       const options = { timeoutMs: 6_000, retries: 1, fetcher };
-      const [info, tickers, premium] = await Promise.all([
+      const [info, tickers, premium, fundingInfo] = await Promise.all([
         fetchJson(`${BASE_URL}/fapi/v1/exchangeInfo`, { ...options, source: "BinanceFutures exchangeInfo" }),
         fetchJson(`${BASE_URL}/fapi/v1/ticker/24hr`, { ...options, source: "BinanceFutures 24h tickers" }),
         fetchJson(`${BASE_URL}/fapi/v1/premiumIndex`, { ...options, source: "BinanceFutures premium index" }),
+        // Optional: without it perps are still scanned, with funding evidence marked missing.
+        fetchJson(`${BASE_URL}/fapi/v1/fundingInfo`, { ...options, source: "BinanceFutures funding info" }).catch(() => null),
       ]);
-      const universe = buildBinanceUniverse(info, tickers, premium);
+      const universe = buildBinanceUniverse(info, tickers, premium, fundingInfo);
       if (universe.tickers.length === 0) throw new Error("no tradable USDT perpetuals");
+      const issues = [
+        ...(universe.malformed ? [`${universe.malformed} malformed contract rows`] : []),
+        ...(Array.isArray(fundingInfo) ? [] : ["funding intervals unavailable: funding evidence missing"]),
+      ];
       return {
         exchange: "BINANCE",
         tickers: universe.tickers,
         excluded: universe.excluded,
-        health: universe.malformed
-          ? { state: "degraded", detail: `${universe.malformed} malformed contract rows`, latencyMs: Date.now() - startedAt, critical: true }
+        health: issues.length
+          ? { state: "degraded", detail: issues.join("; "), latencyMs: Date.now() - startedAt, critical: true }
           : { state: "ok", latencyMs: Date.now() - startedAt, lastSuccess: new Date().toISOString(), critical: true },
       };
     } catch (error) {

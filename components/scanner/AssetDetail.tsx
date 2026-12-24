@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import type { ScanResult } from "@/lib/scoring";
-import { baseAsset, formatPrice, formatTime, isPerp, pct, readable, validationText, venueLabel } from "./format";
+import { baseAsset, frac, formatPrice, formatTime, isPerp, pct, readable, validationText, venueLabel } from "./format";
 import { DerivativesPanel, EvidencePanel, TradePlan, entryStateText } from "./OpportunityCard";
 import { PriceChart } from "./PriceChart";
 import { StructurePanel } from "./StructurePanel";
@@ -99,7 +99,7 @@ export function AssetDetail({ result, missingKey, onClose }: { result: ScanResul
             <dl className="metrics metrics-4">
               <Metric label="Price source" value={readable(result.priceSource)} />
               <Metric label="Price validation" value={validationText(result.priceValidationStatus)} tone={result.priceValidationStatus === "VALIDATED" ? "pos" : "warn"} />
-              <Metric label="Binance / Gate price" value={`${formatPrice(result.binancePrice)} / ${formatPrice(result.gatePrice)}`} sub={result.priceDiscrepancyPct !== null ? `Disagreement ${pct(result.priceDiscrepancyPct, 2, false)}` : undefined} />
+              <Metric label="Binance / Gate price" value={`${formatPrice(result.binancePrice)} / ${formatPrice(result.gatePrice)}`} sub={result.priceDiscrepancyPct !== null ? `Disagreement ${frac(result.priceDiscrepancyPct, 2, false)}` : undefined} />
               <Metric label="Signal candle close" value={formatTime(result.signalTime)} />
             </dl>
             <p className="hint">Candle policy: {readable(result.candlePolicy)}. Signal {result.signalVersion ?? "n/a"}. Costs: {result.costs ? `${result.costs.roundTripCostPct.toFixed(2)}% round trip` : "n/a"}.</p>

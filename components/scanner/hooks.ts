@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ScanMarket, ScanResponse, View } from "./types";
+import { isScanResponse } from "./payload";
 import { MORE_VIEWS, PRIMARY_VIEWS } from "./types";
 
 export const AUTO_REFRESH_MS = 5 * 60 * 1000;
@@ -39,10 +40,32 @@ export function usePrefs() {
 function loadCached(market: ScanMarket): ScanResponse | null {
   try {
     const raw = localStorage.getItem(cacheKey(market));
-    return raw ? JSON.parse(raw) as ScanResponse : null;
+    if (!raw) return null;
+    const cached: unknown = JSON.parse(raw);
+    if (isScanResponse(cached)) return cached;
+    localStorage.removeItem(cacheKey(market));
+    return null;
   } catch {
     return null;
   }
+}
+
+/** Remove every cached scan (used by Settings and by the crash screen). */
+export function clearCachedScans(): void {
+  try { Object.keys(localStorage).filter((key) => key.startsWith("crypto-scanner:v6")).forEach((key) => localStorage.removeItem(key)); } catch { /* storage disabled */ }
+}
+
+/** Run `check` when the app comes back to the foreground or online. Phones freeze timers in the background. */
+function useWake(check: (event: "visible" | "online") => void) {
+  const latest = useRef(check);
+  useEffect(() => { latest.current = check; });
+  useEffect(() => {
+    const visible = () => { if (document.visibilityState === "visible") latest.current("visible"); };
+    const online = () => latest.current("online");
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("online", online);
+    return () => { document.removeEventListener("visibilitychange", visible); window.removeEventListener("online", online); };
+  }, []);
 }
 
 /** One scan request at a time per market; cached result shown (labelled) while refreshing. */
@@ -53,18 +76,21 @@ export function useScan(market: ScanMarket, enabled: boolean, autoRefresh: boole
   const [error, setError] = useState<string | null>(null);
   const [nextScanAt, setNextScanAt] = useState<number | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const lastAttempt = useRef(0);
 
   const run = useCallback(async (target: ScanMarket) => {
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
+    lastAttempt.current = Date.now();
     setLoading(true);
     setError(null);
     try {
       const response = await fetch(`/api/scan?market=${target}`, { cache: "no-store", signal: abort.signal });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error((payload as { error?: string }).error ?? `Scan returned HTTP ${response.status}`);
-      const scan = payload as ScanResponse;
+      if (!isScanResponse(payload)) throw new Error("Scan returned an unreadable response");
+      const scan = payload;
       setData(scan);
       setFromCache(false);
       try { localStorage.setItem(cacheKey(target), JSON.stringify(scan)); } catch { /* storage full or disabled */ }
@@ -94,30 +120,64 @@ export function useScan(market: ScanMarket, enabled: boolean, autoRefresh: boole
     return () => clearTimeout(timer);
   }, [nextScanAt, autoRefresh, run, market]);
 
+  useWake((event) => {
+    if (!enabled || loading) return;
+    const overdue = autoRefresh && Date.now() - lastAttempt.current >= AUTO_REFRESH_MS;
+    if (overdue || (event === "online" && error)) run(market);
+  });
+
   const rescan = useCallback(() => run(market), [run, market]);
   return { data, fromCache, loading, error, rescan, nextScanAt };
 }
 
 export type JsonState<T> = { status: "loading" } | { status: "ok"; data: T } | { status: "error"; error: string };
 
-/** GET a JSON endpoint once (per url). Errors carry the server's `error` message; nothing is substituted. */
-export function useJson<T>(url: string | null): [JsonState<T>, () => void] {
+const RETRY_AFTER_MS = 60_000;
+
+/**
+ * GET a JSON endpoint, again once the loaded data is older than `maxAgeMs` (a minute after a failure) while the app is visible.
+ * Loaded data stays on screen during a refresh. Errors carry the server's `error` message; nothing is substituted.
+ */
+export function useJson<T>(url: string | null, maxAgeMs: number, autoRefresh: boolean): [JsonState<T>, () => void] {
   const [state, setState] = useState<JsonState<T>>({ status: "loading" });
   const [nonce, setNonce] = useState(0);
+  const settledAt = useRef<number | null>(null);
+  const loadedUrl = useRef<string | null>(null);
   useEffect(() => {
     if (!url) return;
     const abort = new AbortController();
-    setState({ status: "loading" });
+    settledAt.current = null;
+    const sameUrl = loadedUrl.current === url;
+    loadedUrl.current = url;
+    setState((current) => (sameUrl && current.status === "ok" ? current : { status: "loading" }));
     fetch(url, { cache: "no-store", signal: abort.signal })
       .then(async (response) => {
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error((payload as { error?: string }).error ?? `HTTP ${response.status}`);
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error((payload as { error?: string } | null)?.error ?? `HTTP ${response.status}`);
+        if (payload === null || typeof payload !== "object") throw new Error("unreadable response");
+        settledAt.current = Date.now();
         setState({ status: "ok", data: payload as T });
       })
-      .catch((cause) => { if (!abort.signal.aborted) setState({ status: "error", error: cause instanceof Error ? cause.message : "unavailable" }); });
+      .catch((cause) => {
+        if (abort.signal.aborted) return;
+        settledAt.current = Date.now();
+        setState({ status: "error", error: cause instanceof Error ? cause.message : "unavailable" });
+      });
     return () => abort.abort();
   }, [url, nonce]);
-  return [state, useCallback(() => setNonce((value) => value + 1), [])];
+  const refresh = useCallback(() => setNonce((value) => value + 1), []);
+  const refreshIfOld = () => {
+    if (!autoRefresh || !url || settledAt.current === null || document.visibilityState !== "visible") return;
+    if (Date.now() - settledAt.current >= (state.status === "error" ? RETRY_AFTER_MS : maxAgeMs)) refresh();
+  };
+  useWake(refreshIfOld);
+  const tick = useRef(refreshIfOld);
+  useEffect(() => { tick.current = refreshIfOld; });
+  useEffect(() => {
+    const timer = setInterval(() => tick.current(), RETRY_AFTER_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return [state, refresh];
 }
 
 export interface Route { view: View; asset: string | null }
@@ -126,7 +186,9 @@ export function parseHash(hash: string): Route {
   const [rawView, marker, ...rest] = hash.replace(/^#\/?/, "").split("/");
   const known = [...PRIMARY_VIEWS, ...MORE_VIEWS] as string[];
   const view = (known.includes(rawView) ? rawView : "overview") as View;
-  const asset = marker === "asset" && rest.length ? decodeURIComponent(rest.join("/")) : null;
+  let asset: string | null = null;
+  // A truncated or hand-edited link must open the view, not crash the app.
+  if (marker === "asset" && rest.length) try { asset = decodeURIComponent(rest.join("/")); } catch { /* malformed link */ }
   return { view, asset };
 }
 

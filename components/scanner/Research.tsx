@@ -70,7 +70,7 @@ function CarryBlock({ state }: { state: JsonState<CarryResponse> }) {
                 <th scope="row">{row.symbol.replace(/USDT$/, "")} <span className="hint">{row.source === "GATE" ? "Gate" : "Binance"}</span></th>
                 <td className="num">{pct((row.lastDayFunding ?? NaN) * 100, 3)}</td>
                 <td className="num">{pct((row.avg7d ?? NaN) * 100, 3)}</td>
-                <td>{row.on ? <span title={row.since ? `On since ${row.since}` : undefined}><Tag tone="pos">On</Tag>{row.since && <span className="hint"> {row.since.slice(5)}</span>}</span> : <Tag>Off</Tag>}</td>
+                <td>{row.on ? <span title={row.since ? `On since ${row.since}` : undefined}><Tag tone="pos">On</Tag>{row.since && <span className="hint"> {row.since.slice(5)}</span>}</span> : row.stateKnown === false ? <span title="No entry or exit day in the available funding history"><Tag tone="warn">Unknown</Tag></span> : <Tag>Off</Tag>}</td>
               </tr>
             ))}
           </tbody>

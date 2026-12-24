@@ -21,7 +21,7 @@ UI (5.0): `components/scanner/*`, hash routes `#/<view>[/asset/<market:symbol:ex
 
 Indicators: `lib/indicators.ts` is an in-house kernel, bit-identical to `technicalindicators` (dev-only test oracle). Floating-point operation order is part of the contract; run `tests/unit/indicator-parity.test.ts` after any edit.
 
-Rust experiment (`rust-engine/`, decision: `RUST-DECISION.md`): not used by the app, build or CI. Never import it from `app/`, `lib/` or `components/`. It ports signal v6.1.0; re-port or delete it when signal logic changes.
+Rust experiment (`rust-engine/`, decision: `RUST-DECISION.md`): not used by the app, build or CI. Never import it from `app/`, `lib/` or `components/`. It ports signal v6.1.0 (v6.1.1 changed inputs only, not the ported logic); re-port or delete it when signal logic changes.
 - Build/test: `cd rust-engine && cargo test --release && cargo build --release && cargo build --release --target wasm32-unknown-unknown --lib` (needs `rustup target add wasm32-unknown-unknown`)
 - Data (repo root, ~2 min, public endpoints): `npx tsx rust-engine/bench/fetch-dataset.ts`; optional `bench/capture-stream.ts`
 - Parity: `npx tsx rust-engine/bench/parity.ts`; engine hash across commits: `bench/fingerprint.ts screen|spot|perp`

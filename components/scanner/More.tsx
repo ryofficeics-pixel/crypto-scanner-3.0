@@ -2,7 +2,7 @@
 
 import { formatAge, formatTime, pct, readable } from "./format";
 import { SOURCE_NAME, type Health } from "./health";
-import type { Prefs } from "./hooks";
+import { clearCachedScans, type Prefs } from "./hooks";
 import type { ScanResponse, View } from "./types";
 import { MORE_VIEWS, VIEW_LABEL } from "./types";
 import { Metric, Notice, Section, Skeleton, SourceTag } from "./ui";
@@ -103,14 +103,13 @@ export function DiagnosticsView({ data, health, now }: { data: ScanResponse | nu
 }
 
 export function SettingsView({ prefs, onChange }: { prefs: Prefs; onChange: (patch: Partial<Prefs>) => void }) {
-  const clear = () => { try { Object.keys(localStorage).filter((key) => key.startsWith("crypto-scanner:v6")).forEach((key) => localStorage.removeItem(key)); } catch { /* storage disabled */ } };
   return (
     <Section title="Settings" id="settings">
       <label className="toggle">
         <input type="checkbox" checked={prefs.autoRefresh} onChange={(event) => onChange({ autoRefresh: event.target.checked })} />
         <span>Auto-refresh the scan every 5 minutes while the app is visible</span>
       </label>
-      <button type="button" className="btn" onClick={clear}>Clear cached scans</button>
+      <button type="button" className="btn" onClick={clearCachedScans}>Clear cached scans</button>
       <p className="hint">Stored on this device only: market selection, auto-refresh and the last scan per market. No account, wallet or API key is used.</p>
       <p className="hint">Charts: TradingView Lightweight Charts™ (Apache-2.0), © TradingView, Inc. — tradingview.com.</p>
     </Section>

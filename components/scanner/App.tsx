@@ -5,7 +5,7 @@ import { AssetDetail } from "./AssetDetail";
 import { resultKey } from "./format";
 import { scanHealth } from "./health";
 import { Holdings } from "./Holdings";
-import { STALE_AFTER_MS, useClock, useHashRoute, useJson, useOnline, usePrefs, useScan } from "./hooks";
+import { AUTO_REFRESH_MS, STALE_AFTER_MS, useClock, useHashRoute, useJson, useOnline, usePrefs, useScan } from "./hooks";
 import { AnnouncementsView, DiagnosticsView, MarketContextView, MoreMenu, SettingsView } from "./More";
 import { Opportunities } from "./Opportunities";
 import { Overview } from "./Overview";
@@ -16,6 +16,9 @@ import { MORE_VIEWS, PRIMARY_VIEWS, VIEW_LABEL } from "./types";
 import { Notice, Segmented } from "./ui";
 
 export const APP_VERSION_LABEL = "5.0";
+
+/** Daily data: refreshed often enough to pick up the 00:00 UTC close. */
+const DAILY_MAX_AGE_MS = 30 * 60 * 1000;
 
 const ICON: Record<string, string> = {
   overview: "M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z",
@@ -37,14 +40,14 @@ export function ScannerApp() {
   const { route, go, openAsset, closeAsset } = useHashRoute();
   const online = useOnline();
   const now = useClock();
-  const [extreme] = useJson<ExtremeResponse>("/api/extreme");
+  const [extreme] = useJson<ExtremeResponse>("/api/extreme", DAILY_MAX_AGE_MS, prefs.autoRefresh);
   const [carryWanted, setCarryWanted] = useState(false);
   useEffect(() => { if (route.view === "research") setCarryWanted(true); }, [route.view]);
-  const [carry] = useJson<CarryResponse>(carryWanted ? "/api/carry" : null);
+  const [carry] = useJson<CarryResponse>(carryWanted ? "/api/carry" : null, DAILY_MAX_AGE_MS, prefs.autoRefresh);
   // Holdings in both markets, loaded only when the Holdings view (or a holding's detail) is opened.
   const [holdingsWanted, setHoldingsWanted] = useState(false);
   useEffect(() => { if (route.view === "holdings") setHoldingsWanted(true); }, [route.view]);
-  const [holdingsScan, retryHoldings] = useJson<ScanResponse>(holdingsWanted ? "/api/holdings" : null);
+  const [holdingsScan, retryHoldings] = useJson<ScanResponse>(holdingsWanted ? "/api/holdings" : null, AUTO_REFRESH_MS, prefs.autoRefresh);
 
   // `now` ticks every minute so staleness is re-evaluated without network polling.
   const stale = data ? Math.max(now, Date.now()) - new Date(data.scannedAt).getTime() > STALE_AFTER_MS : false;
@@ -91,7 +94,7 @@ export function ScannerApp() {
         <header className="topbar">
           <div className="topbar-row">
             <h1 className="title">Crypto Scanner <span>{APP_VERSION_LABEL}</span></h1>
-            <button type="button" className="btn btn-primary scan-btn" onClick={rescan} disabled={loading || !online} aria-busy={loading}>{loading ? "Scanning…" : "Scan"}</button>
+            <button type="button" className="btn btn-primary scan-btn" onClick={() => { rescan(); if (holdingsWanted) retryHoldings(); }} disabled={loading || !online} aria-busy={loading}>{loading ? "Scanning…" : "Scan"}</button>
           </div>
           <Segmented<ScanMarket> className="market-select" label="Market" value={market} onChange={setMarket} options={[{ value: "spot", label: "Spot" }, { value: "futures", label: "Futures" }, { value: "combined", label: "Combined" }]} />
         </header>

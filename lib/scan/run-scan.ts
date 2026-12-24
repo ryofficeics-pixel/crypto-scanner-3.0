@@ -4,6 +4,7 @@ import { fetchGateTickers, validatePrice } from "../market/gate";
 import { errorCategory, errorMessage, MarketDataError, newTelemetry, telemetryStore, type Fetcher, type RequestTelemetry } from "../market/http";
 import { gateUsdtProvider, loadFuturesUniverse, type FuturesProviderPreference } from "../market/futures";
 import { getGateSpotMultiTimeframe, getGateSpotSnapshot } from "../market/gate-spot";
+import { loadTokenizedStocks, TOKENIZED_SNAPSHOT } from "../market/tokenized";
 import { HOLDING_REASON, parseHoldings } from "./holdings";
 import type { FuturesProvider, FuturesTicker } from "../market/futures/types";
 import type { Candle, ErrorCategory, Instrument, MarketOverview, MarketTicker, MarketType, PriceValidation, ScanCandidate, SourceHealth, SourceStatus } from "../market/types";
@@ -148,12 +149,15 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
   const notConfigured: SourceStatus = { state: "not_configured", detail: "not requested in this market mode" };
 
   // Stage 1: broad market data. Spot overview is critical for spot; futures universe is critical for futures.
-  const [overviewResult, futuresSelection, announcements] = await Promise.all([
-    getMarketOverview(fetcher, { rolling1h: wantSpot && !deps.holdingsOnly }).then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error })),
+  const [overviewResult, futuresSelection, announcements, tokenized] = await Promise.all([
+    getMarketOverview(fetcher, { rolling1h: wantSpot && !deps.holdingsOnly, now: startedAt }).then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error })),
     loadFuturesUniverse(params.futuresProvider, fetcher, deps.providers),
     wantSpot ? getNewListingAnnouncementsWithHealth(fetcher) : Promise.resolve({ announcements: [], health: notConfigured as SourceStatus & { state: "ok" } }),
+    wantSpot && !deps.holdingsOnly ? loadTokenizedStocks(fetcher) : Promise.resolve({ symbols: TOKENIZED_SNAPSHOT, health: notConfigured }),
   ]);
   const overview: MarketOverview | null = overviewResult.ok ? overviewResult.value : null;
+  // Selection and breadth see crypto only; a pinned tokenized stock is still scanned (holdings bypass selection).
+  const spotUniverse = overview?.tickers.filter((ticker) => !tokenized.symbols.has(ticker.symbol)) ?? null;
   const futuresUniverse = futuresSelection.universe;
   const provider = futuresSelection.provider;
 
@@ -184,7 +188,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
     };
   }
 
-  const spotCandidates = wantSpot && overview && !deps.holdingsOnly ? rankCandidates(overview.tickers, { deepScanCount: params.limit }) : [];
+  const spotCandidates = wantSpot && spotUniverse && !deps.holdingsOnly ? rankCandidates(spotUniverse, { deepScanCount: params.limit }) : [];
   const futuresCandidates = wantFutures && futuresUniverse && !deps.holdingsOnly ? rankCandidates(futuresUniverse.tickers.map(futuresAsTicker), { deepScanCount: provider?.exchange === "GATE" ? Math.min(params.limit, GATE_PERP_MAX_DEEP_SCAN) : params.limit, seed: `futures:${new Date(now()).toISOString().slice(0, 10)}` }) : [];
   const futuresBySymbol = new Map(futuresUniverse?.tickers.map((ticker) => [ticker.instrument.symbol, ticker]) ?? []);
   const spotBySymbol = new Map(overview?.tickers.map((ticker) => [ticker.symbol, ticker]) ?? []);
@@ -249,7 +253,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
   const benchmark = btc ? { symbol: "BTCUSDT", ...btc } : null;
 
   const failures: FailureDetail[] = [...holdingFailures];
-  const spotFunnel: FunnelStats | null = wantSpot ? { eligible: overview?.tickers.length ?? 0, selected: spotCandidates.length, excludedByStatus: 0, scanned: 0, failed: 0, excludedExamples: [] } : null;
+  const spotFunnel: FunnelStats | null = wantSpot ? { eligible: spotUniverse?.length ?? 0, selected: spotCandidates.length, excludedByStatus: 0, scanned: 0, failed: 0, excludedExamples: [] } : null;
   const futuresFunnel: FunnelStats | null = wantFutures ? { eligible: futuresUniverse?.tickers.length ?? 0, selected: futuresCandidates.length, excludedByStatus: futuresUniverse?.excluded.length ?? 0, scanned: 0, failed: 0, excludedExamples: futuresUniverse?.excluded.slice(0, 10) ?? [] } : null;
 
   const spotTargets = spotCandidates.filter((candidate) => {
@@ -406,7 +410,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
   });
   results.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || b.setup.qualityScore - a.setup.qualityScore || a.symbol.localeCompare(b.symbol) || (a.marketType ?? "").localeCompare(b.marketType ?? ""));
 
-  const breadthChanges = overview?.tickers.map((ticker) => ticker.priceChangePercent) ?? futuresUniverse?.tickers.map((ticker) => ticker.priceChangePercent24h) ?? [];
+  const breadthChanges = spotUniverse?.map((ticker) => ticker.priceChangePercent) ?? futuresUniverse?.tickers.map((ticker) => ticker.priceChangePercent24h) ?? [];
   const breadth = breadthChanges.length || samples.size
     ? computeBreadth(breadthChanges, [...samples.values()], btc && contexts.LONG ? { h1: btc.h1, trend4h: contexts.LONG.btcTrend4h, volatility: contexts.LONG.btcVolatility } : null)
     : null;
@@ -419,6 +423,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
     binanceFutures: binanceFuturesHealth,
     announcements: announcements.health,
     spotInstruments: spotInstruments.health,
+    tokenizedStocks: tokenized.health,
     futures: futuresHealth,
     gateFutures: futuresSelection.attempts.GATE ?? { state: "not_configured", detail: futuresSelection.provider?.exchange === "BINANCE" ? "not needed: Binance USD-M available" : undefined },
     btcDaily: !wantSpot ? { state: "not_configured", detail: "only used by the spot BTC gate" }
@@ -434,7 +439,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
       market: params.market,
       scannedAt: new Date(now()).toISOString(),
       durationMs: now() - startedAt,
-      candidateUniverseCount: overview?.tickers.length ?? 0,
+      candidateUniverseCount: spotUniverse?.length ?? 0,
       futuresUniverseCount: futuresUniverse?.tickers.length ?? 0,
       deepScanCount: jobs.length,
       successfulScanCount: results.length,

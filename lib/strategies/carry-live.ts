@@ -7,7 +7,7 @@
 import { fetchJson, MarketDataError, type Fetcher } from "../market/http";
 import { carryState, NOVEL_PARAMS } from "./novel";
 
-export const CARRY_VERSION = "carry-1.0.0";
+export const CARRY_VERSION = "carry-1.0.1";
 export const CARRY_UNIVERSE = "BTC ETH SOL XRP BNB DOGE ADA AVAX LINK DOT LTC BCH TRX ATOM ETC FIL NEAR UNI AAVE XLM SUI APT ARB OP INJ".split(" ").map((base) => `${base}USDT`);
 const DAY = 86_400_000;
 
@@ -43,6 +43,8 @@ export interface CarryRow {
   ok: boolean;
   source?: "BINANCE" | "GATE";
   on?: boolean;
+  /** False when the available history holds neither an entry nor an exit day: `on` is then only the default. */
+  stateKnown?: boolean;
   since?: string | null;
   lastDay?: string;
   lastDayFunding?: number;
@@ -59,41 +61,52 @@ export interface CarrySignal {
   failed: typeof FAILED_EXPERIMENTS;
 }
 
+/** Exchange settlement timestamps drift by milliseconds up to a second (e.g. 00:00:00.005): snap to the minute. */
+const MINUTE = 60_000;
+
 /** Sum settlements into UTC-day buckets (settlement at 00:00 belongs to the previous day). Only complete days before `now`'s day. */
 export function dailyFunding(settlements: Array<{ time: number; rate: number }>, now: number): Array<{ day: number; sum: number }> {
   const today = Math.floor(now / DAY) * DAY;
   const buckets = new Map<number, number>();
   for (const { time, rate } of settlements) {
     if (!Number.isFinite(time) || !Number.isFinite(rate)) continue;
-    const day = Math.floor((time - 1) / DAY) * DAY;
+    const day = Math.floor((Math.round(time / MINUTE) * MINUTE - 1) / DAY) * DAY;
     if (day >= today) continue;
     buckets.set(day, (buckets.get(day) ?? 0) + rate);
   }
   return [...buckets].map(([day, sum]) => ({ day, sum })).sort((a, b) => a.day - b.day);
 }
 
-export function evaluateCarry(symbol: string, days: Array<{ day: number; sum: number }>, now: number, source: "BINANCE" | "GATE"): CarryRow {
-  if (days.length < 3) throw new MarketDataError(`${symbol}: not enough funding history`, "Carry", "validation");
-  for (let i = 1; i < days.length; i++) if (days[i].day - days[i - 1].day !== DAY) throw new MarketDataError(`${symbol}: funding history has a gap`, "Carry", "validation");
+export function evaluateCarry(symbol: string, history: Array<{ day: number; sum: number }>, now: number, source: "BINANCE" | "GATE"): CarryRow {
+  // Never bridge a missing day: use only the unbroken run that ends at the latest day.
+  let start = history.length - 1;
+  while (start > 0 && history[start].day - history[start - 1].day === DAY) start--;
+  const days = history.slice(Math.max(0, start));
+  if (days.length < 3) throw new MarketDataError(`${symbol}: ${history.length < 3 ? "not enough funding history" : "funding history has a recent gap"}`, "Carry", "validation");
   const last = days.at(-1)!;
   if (Math.floor(now / DAY) * DAY - last.day > 2 * DAY) throw new MarketDataError(`${symbol}: funding data is stale`, "Carry", "validation");
   let on = false;
+  let stateKnown = false;
   let since: number | null = null;
   for (const { day, sum } of days) {
     const next = carryState(sum, on);
     if (next && !on) since = day;
     on = next;
+    if (sum >= NOVEL_PARAMS.carry.enter || sum < NOVEL_PARAMS.carry.exit) stateKnown = true;
   }
   const recent = days.slice(-7);
-  return { symbol, ok: true, source, on, since: on && since !== null ? new Date(since).toISOString().slice(0, 10) : null, lastDay: new Date(last.day).toISOString().slice(0, 10), lastDayFunding: last.sum, avg7d: recent.reduce((s, d) => s + d.sum, 0) / recent.length };
+  return { symbol, ok: true, source, on, stateKnown, since: on && since !== null ? new Date(since).toISOString().slice(0, 10) : null, lastDay: new Date(last.day).toISOString().slice(0, 10), lastDayFunding: last.sum, avg7d: recent.reduce((s, d) => s + d.sum, 0) / recent.length };
 }
+
+/** Entry can be months old, so request the longest history (Binance ~333 days at 8h; Gate serves about 30). */
+const HISTORY_LIMIT = 1_000;
 
 async function settlements(symbol: string, fetcher: Fetcher): Promise<{ source: "BINANCE" | "GATE"; list: Array<{ time: number; rate: number }> }> {
   try {
-    const payload = await fetchJson(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=${symbol}&limit=90`, { source: "Binance funding", timeoutMs: 5_000, retries: 0, fetcher });
+    const payload = await fetchJson(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=${symbol}&limit=${HISTORY_LIMIT}`, { source: "Binance funding", timeoutMs: 5_000, retries: 0, fetcher });
     if (Array.isArray(payload) && payload.length > 0) return { source: "BINANCE", list: payload.map((row: { fundingTime?: unknown; fundingRate?: unknown }) => ({ time: Number(row.fundingTime), rate: Number(row.fundingRate) })) };
   } catch { /* Binance unreachable or symbol missing: fall back to Gate, labelled. */ }
-  const payload = await fetchJson(`https://api.gateio.ws/api/v4/futures/usdt/funding_rate?contract=${symbol.replace(/USDT$/, "_USDT")}&limit=90`, { source: "Gate funding", timeoutMs: 5_000, retries: 1, fetcher });
+  const payload = await fetchJson(`https://api.gateio.ws/api/v4/futures/usdt/funding_rate?contract=${symbol.replace(/USDT$/, "_USDT")}&limit=${HISTORY_LIMIT}`, { source: "Gate funding", timeoutMs: 5_000, retries: 1, fetcher });
   if (!Array.isArray(payload)) throw new MarketDataError(`${symbol}: Gate funding payload malformed`, "Carry", "malformed");
   return { source: "GATE", list: payload.map((row: { t?: unknown; r?: unknown }) => ({ time: Number(row.t) * 1000, rate: Number(row.r) })) };
 }
@@ -105,7 +118,8 @@ export async function getCarrySignal(fetcher: Fetcher = fetch, now = Date.now())
     rows.push(...await Promise.all(CARRY_UNIVERSE.slice(i, i + 5).map(async (symbol): Promise<CarryRow> => {
       try {
         const { source, list } = await settlements(symbol, fetcher);
-        return evaluateCarry(symbol, dailyFunding(list, now), now, source);
+        // The oldest day is usually cut by the request limit: a partial sum is not a day.
+        return evaluateCarry(symbol, dailyFunding(list, now).slice(1), now, source);
       } catch (error) {
         return { symbol, ok: false, error: error instanceof Error ? error.message : "unavailable" };
       }

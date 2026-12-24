@@ -20,6 +20,8 @@ export function parseGateContract(row: unknown): { instrument: Instrument | null
   if (item.in_delisting === true) return { instrument: null, reason: "in delisting", symbol: name };
   if (item.is_pre_market === true) return { instrument: null, reason: "pre-market contract", symbol: name };
   if (item.type !== undefined && item.type !== "direct") return { instrument: null, reason: `contract type ${String(item.type)}`, symbol: name };
+  // Crypto contracts have an empty contract_type; the others are stocks, indices, metals, forex and commodities.
+  if (typeof item.contract_type === "string" && item.contract_type !== "") return { instrument: null, reason: `non-crypto contract (${item.contract_type})`, symbol: name };
   const base = name.replace(/_USDT$/, "");
   const excluded = excludedBase(base, STABLE_BASES);
   if (excluded) return { instrument: null, reason: excluded, symbol: name };

@@ -1,4 +1,6 @@
-# Signal methodology (v6.1.0)
+# Signal methodology (v6.1.1)
+
+v6.1.1 changes inputs only: real funding intervals on Binance USD-M, and a universe without dead pairs, tokenized stocks or non-crypto contracts. Rules, weights and thresholds equal v6.1.0. Backtests take the interval from settlement history and a fixed symbol list, so the published results are not affected.
 
 Pipeline per instrument
 1. Validate data: completed candles only, sanitized (no open/duplicate/out-of-order), gap count, finite prices, price cross-check (spot: Gate ≤ 3%; perps: last vs mark ≤ 2%).

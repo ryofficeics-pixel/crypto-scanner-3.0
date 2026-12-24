@@ -29,7 +29,8 @@ function isGenuineSpotListingTitle(title: string): boolean {
 }
 
 export async function getNewListingAnnouncementsWithHealth(fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = fetch): Promise<AnnouncementResult> {
-  const url = `${ANNOUNCEMENTS_URL}?type=1&catalogId=${NEW_LISTING_CATALOG_ID}&pageNo=1&pageSize=30`;
+  // The endpoint answers HTTP 400 for page sizes other than 10, 20 or 50. 20 notices cover well over the 7-day window.
+  const url = `${ANNOUNCEMENTS_URL}?type=1&catalogId=${NEW_LISTING_CATALOG_ID}&pageNo=1&pageSize=20`;
 
   let json: unknown;
   try {

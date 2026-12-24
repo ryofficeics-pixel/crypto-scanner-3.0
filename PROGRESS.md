@@ -31,3 +31,7 @@ Open: setup concentration (LSR) and negative backtests (signal research), shared
 
 Limitations: one shared VM; Vercel `hnd1` and Binance USD-M (451 here) not measured; no real phone; TREND_PULLBACK and VOLATILITY_EXPANSION absent from Rust parity data.
 Remaining: none required. Next latency lever is caching the universe downloads (1.3–1.9 s), which needs a freshness decision.
+
+## Flaw hunt (2026-12-24, 6.10.0)
+Fixed: funding intervals, dead pairs and tokenized stocks in the universe, JUP/SYRUP exclusion, carry day bucketing and memory, crash loops, stale views, listing source. Details: `docs/CHANGELOG.md`. Regression: `tests/unit/self-healing.test.ts`, 4 E2E tests.
+Open: bStocks tags come from an undocumented Binance endpoint (built-in list as fallback).

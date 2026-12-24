@@ -22,7 +22,7 @@ describe("instrument identity", () => {
 });
 
 describe("Binance USD-M universe", () => {
-  const universe = buildBinanceUniverse(binanceExchangeInfo, binanceTickers, binancePremium);
+  const universe = buildBinanceUniverse(binanceExchangeInfo, binanceTickers, binancePremium, []);
   it("keeps only trading USDT-settled perpetuals with valid tickers", () => {
     expect(universe.tickers.map((ticker) => ticker.instrument.symbol)).toEqual(["BTCUSDT"]);
     const reasons = Object.fromEntries(universe.excluded.map((item) => [item.symbol, item.reason]));

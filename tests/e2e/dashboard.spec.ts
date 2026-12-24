@@ -352,3 +352,58 @@ test("viewport matrix: no horizontal overflow, nav never covers content, 44px bu
     }
   }
 });
+
+test("an unreadable cached scan is discarded instead of crashing every load", async ({ page }) => {
+  for (const cached of ["{}", JSON.stringify({ schemaVersion: 2, scannedAt: "2026-01-01T00:00:00Z", sourceHealth: {}, announcements: [], results: [{}] })]) {
+    await page.addInitScript((value) => localStorage.setItem("crypto-scanner:v6:spot:last-scan", value), cached);
+    const errors = collectErrors(page);
+    await mockScan(page, { status: 503, body: { error: "down" } });
+    await page.goto("/");
+    await expect(page.getByRole("alert").filter({ hasText: "Scan failed: down" })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("crypto-scanner:v6:spot:last-scan"))).toBeNull();
+    expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
+  }
+});
+
+test("a 200 response that is not a scan is an error, not data", async ({ page }) => {
+  await mockScan(page);
+  await page.route("**/api/scan**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<html>login</html>" }));
+  await page.goto("/");
+  await expect(page.getByRole("alert").filter({ hasText: "unreadable response" })).toBeVisible();
+});
+
+test("a malformed asset link opens the view", async ({ page }) => {
+  await mockScan(page);
+  await page.goto("/#/scanner/asset/%E0%A4%A");
+  await expect(page.locator(".scan-rows .row").first()).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("long-open app refreshes holdings and daily data, and recovers when back online", async ({ page, context }) => {
+  await page.clock.install();
+  await mockScan(page);
+  const calls = { holdings: 0, extreme: 0, scan: 0 };
+  page.on("request", (request) => { for (const key of Object.keys(calls) as Array<keyof typeof calls>) if (request.url().includes(`/api/${key}`)) calls[key]++; });
+  await page.goto("/#/holdings");
+  await expect(page.getByRole("region", { name: /All markets/ }).locator(".card").first()).toBeVisible();
+  expect(calls).toEqual({ holdings: 1, extreme: 1, scan: 1 });
+  await page.clock.runFor(7 * 60_000);
+  await expect.poll(() => calls.holdings).toBe(2);
+  expect(calls.extreme).toBe(1);
+  await page.clock.runFor(26 * 60_000);
+  await expect.poll(() => calls.extreme).toBe(2);
+  const before = calls.holdings;
+  await page.getByRole("button", { name: "Scan", exact: true }).click();
+  await expect.poll(() => calls.holdings).toBe(before + 1);
+  let offline = true; // mocked routes ignore setOffline, so fail them explicitly
+  await page.route("**/api/scan**", (route) => (offline ? route.abort("internetdisconnected") : route.fallback()));
+  await context.setOffline(true);
+  await expect(page.getByText(/^Offline\./)).toBeVisible();
+  await page.clock.runFor(6 * 60_000);
+  await expect(page.getByRole("alert").filter({ hasText: "Scan failed" })).toBeVisible();
+  const scans = calls.scan;
+  offline = false;
+  await context.setOffline(false);
+  await expect.poll(() => calls.scan).toBeGreaterThan(scans);
+  await expect(page.getByRole("alert").filter({ hasText: "Scan failed" })).toHaveCount(0);
+});

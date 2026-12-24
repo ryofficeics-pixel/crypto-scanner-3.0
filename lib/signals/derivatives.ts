@@ -39,6 +39,7 @@ export function buildDerivativesContext(
   const missing: string[] = [];
   const fundingRatePct = ticker.fundingRate !== null ? ticker.fundingRate * 100 : null;
   if (fundingRatePct === null) missing.push("funding rate");
+  else if (!ticker.fundingIntervalHours) missing.push("funding interval");
   const markIndexBasisPct = ticker.markPrice && ticker.indexPrice ? (ticker.markPrice / ticker.indexPrice - 1) * 100 : null;
   if (markIndexBasisPct === null) missing.push("mark/index basis");
   const lastMarkDivergencePct = ticker.markPrice ? (ticker.lastPrice / ticker.markPrice - 1) * 100 : null;

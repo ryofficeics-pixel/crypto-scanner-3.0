@@ -7,6 +7,8 @@ Status: 200 ok (possibly degraded) · 400 bad params · 429 rate limited · 502 
 
 Body (`ScanResponseBody`, `schemaVersion: 2`, `signalVersion: "v6.0.0"`):
 `market, scannedAt, durationMs, candidateUniverseCount, futuresUniverseCount, deepScanCount, successfulScanCount, failedScanCount, sourceHealth, futuresProvider, announcements, breadth, marketContext{btc,eth}, symbolCount, candidateCount, failures[], failureDetails[{symbol,marketType,category,message}], funnel{spot,futures}, requestStats{total,retries,bySource,budget}, btcRegime{aboveSma100,close,sma100,asOf}|null, results[]`.
+- `sourceHealth.tokenizedStocks` (6.10.0, additive): `ok` / `degraded` (built-in list in use) / `not_configured`.
+- `derivatives.fundingIntervalHours` (6.10.0): `null` when unknown; `missing[]` then holds "funding interval".
 - `btcRegime` (v6.9.0, additive): BTC daily close vs 100-day SMA from completed days; `null` when unavailable or when spot is not scanned. `sourceHealth.btcDaily`: `ok` / `failed` (spot signals blocked, fail closed) / `not_configured` (futures only).
 
 Backward compatibility: v5 fields kept (`symbolCount`, `candidateCount`, `failures`, `results[].qualityScore/tier/setup/plan`). Additive only.
@@ -40,4 +42,4 @@ Same body as `/api/scan` (`market: "combined"`), but only pinned holdings are de
 Query: `symbol` (`^[A-Z0-9]{1,24}USDT$`), `market` spot|futures, `exchange` BINANCE|GATE, `interval` 15m|1h|4h, `limit` 20..500. 200: `{ symbol, market, exchange, interval, candles[[openTime, open, high, low, close, volume]], gaps, completedOnly: true, fetchedAt }` (completed candles only; reuses scan adapters). 400 `{ error }` invalid params. 502 `{ error }` upstream failure or invalid data. 429 rate limited (60/min/instance). `Cache-Control: public, max-age=30`. Chart only; never used by signals.
 
 ## `GET /api/carry` (6.4.0)
-200: `{ version, asOf, rows[{ symbol, ok, source BINANCE|GATE, on, since, lastDay, lastDayFunding, avg7d } | { symbol, ok:false, error }], picks[], evidence, failed[] }`. 502 `{ error }` when fewer than half of the 25 perps have valid funding. 429 rate limited. Funding is context for a market-neutral carry idea; it never creates a scan signal.
+200: `{ version, asOf, rows[{ symbol, ok, source BINANCE|GATE, on, stateKnown, since, lastDay, lastDayFunding, avg7d } | { symbol, ok:false, error }], picks[], evidence, failed[] }`. 502 `{ error }` when fewer than half of the 25 perps have valid funding. 429 rate limited. Funding is context for a market-neutral carry idea; it never creates a scan signal.
