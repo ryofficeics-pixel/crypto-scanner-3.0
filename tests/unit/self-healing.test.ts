@@ -120,6 +120,11 @@ describe("spot and perp universes hold live crypto only", () => {
     expect(excludedBase("SYRUP", STABLE_BASES)).toBeNull();
     expect(excludedBase("BTCDOWN", STABLE_BASES)).toBe("leveraged token");
   });
+  it("drops non-ASCII pairs before selection, without reporting them as malformed", async () => {
+    const result = await getMarketOverview((async () => Response.json([row("BTCUSDT"), row("币安人生USDT")])) as typeof fetch, { rolling1h: false, now });
+    expect(result.tickers.map((ticker) => ticker.symbol)).toEqual(["BTCUSDT"]);
+    expect(result.health.state).toBe("ok");
+  });
   it("drops Gate stock, index, metal and forex contracts", () => {
     const contract = (name: string, contract_type?: string) => ({ ...gateContracts[0], name, contract_type });
     expect(parseGateContract(contract("SPX_USDT", "")).instrument).not.toBeNull();

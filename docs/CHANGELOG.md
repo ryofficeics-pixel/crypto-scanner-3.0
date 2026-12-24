@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.10.1 — 2026-12-24 · `SIGNAL_VERSION` unchanged (v6.1.1)
+Fixed
+- Non-ASCII Binance spot pairs (e.g. `币安人生USDT`) are excluded before selection. They always failed validation, wasting a scan slot and marking the scan "Degraded".
+
 ## 6.10.0 — 2026-12-24 · `SIGNAL_VERSION` v6.1.1 (inputs corrected; rules, weights and thresholds unchanged)
 Fixed: signal inputs
 - Binance USD-M funding interval was hardcoded to 8h. In a production scan 39 of 62 perps settled more often, so funding cost and crowding were understated at least 2×. Now read from `/fapi/v1/fundingInfo`; unknown or contradicted intervals leave funding evidence MISSING and degrade the provider.

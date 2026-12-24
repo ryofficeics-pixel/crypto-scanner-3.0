@@ -95,7 +95,8 @@ export async function getMarketOverview(fetcher: Fetcher = fetch, options: { rol
     const symbol = typeof (item as Record<string, unknown>).symbol === "string"
       ? (item as Record<string, unknown>).symbol as string
       : "";
-    if (symbol && (!symbol.endsWith("USDT") || STABLES.has(symbol) || isLeveragedToken(symbol.slice(0, -4)))) continue;
+    // Non-ASCII names are unsupported everywhere downstream: selecting one only wastes a slot on a certain failure.
+    if (symbol && (!isUsdtSymbol(symbol) || STABLES.has(symbol) || isLeveragedToken(symbol.slice(0, -4)))) continue;
     const closeTime = Number((item as Record<string, unknown>).closeTime);
     if (Number.isFinite(closeTime) && closeTime < oldest) continue; // delisted or halted: its "24h" change is days old
     const ticker = parseTicker(item);
