@@ -19,6 +19,8 @@
 | `lib/analytics/*` | Volatility/liquidity, relative strength, breadth + regime; `btc-regime.ts` BTC daily vs SMA100 (spot gate) |
 | `lib/signals/costs.ts`, `derivatives.ts` | Cost model + net R:R; funding/basis/OI context; futures price validation |
 | `lib/scoring.ts` | Signal engine: evidence families, setup classification, plans, LONG/SHORT, perps both sides |
+| `rust-engine/`, `RUST-DECISION.md` | Isolated Rust/WASM experiment, benchmarks and decision; not used by the app |
+| `tests/reference/` | Frozen 6.9.1 indicators (test oracle) |
 | `lib/indicators.ts`, `smc.ts`, `zigzag.ts`, `patterns.ts`, `regime.ts` | Indicator + structure primitives (v5, unchanged semantics) |
 | `lib/structure-summary.ts` | Read-only 4h structure summary attached to `ScanResult.structure` |
 | `lib/binance.ts`, `lib/futures.ts`, `lib/price-validator.ts`, `lib/announcements.ts` | Legacy/compat modules (kept) |

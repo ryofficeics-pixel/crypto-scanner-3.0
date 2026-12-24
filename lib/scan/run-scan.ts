@@ -149,7 +149,7 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
 
   // Stage 1: broad market data. Spot overview is critical for spot; futures universe is critical for futures.
   const [overviewResult, futuresSelection, announcements] = await Promise.all([
-    getMarketOverview(fetcher).then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error })),
+    getMarketOverview(fetcher, { rolling1h: wantSpot && !deps.holdingsOnly }).then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error })),
     loadFuturesUniverse(params.futuresProvider, fetcher, deps.providers),
     wantSpot ? getNewListingAnnouncementsWithHealth(fetcher) : Promise.resolve({ announcements: [], health: notConfigured as SourceStatus & { state: "ok" } }),
   ]);
@@ -269,8 +269,9 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
     | { marketType: "SPOT"; venue: "GATE"; symbol: string }
     | ({ marketType: "USDT_PERPETUAL"; symbol: string } & PerpJob);
   const jobs: Job[] = [
-    ...spotTargets.map((candidate) => ({ marketType: "SPOT" as const, venue: "BINANCE" as const, symbol: candidate.symbol, candidate })),
+    // Longest request chain first, so it does not extend the scan after every other job has finished.
     ...gateSpotHoldings.map((symbol) => ({ marketType: "SPOT" as const, venue: "GATE" as const, symbol })),
+    ...spotTargets.map((candidate) => ({ marketType: "SPOT" as const, venue: "BINANCE" as const, symbol: candidate.symbol, candidate })),
     ...perpJobs.map((job) => ({ marketType: "USDT_PERPETUAL" as const, symbol: job.candidate.symbol, ...job })),
   ];
 
@@ -318,7 +319,9 @@ async function scanInner(params: ScanParams, deps: ScanDeps, telemetry: RequestT
     }
     if (job.marketType === "SPOT") {
       const { candidate } = job;
-      const candles = await getMultiTimeframeKlines(candidate.symbol, fetcher);
+      // BTC and ETH were loaded moments ago for market context: do not request them twice.
+      const loaded = candidate.symbol === "BTCUSDT" ? btc : candidate.symbol === "ETHUSDT" ? eth : null;
+      const candles = loaded ?? await getMultiTimeframeKlines(candidate.symbol, fetcher);
       if (sampleable) samples.set(candidate.symbol, { h1: candles.h1, h4: candles.h4 });
       const priceValidation = validatePrice(candidate.lastPrice, gate.prices.get(candidate.symbol) ?? null, candles.h1);
       if (priceValidation.priceValidationStatus === "PRICE_MISMATCH") throw new MarketDataError(`${candidate.symbol} failed cross-exchange price validation`, "validation", "validation");

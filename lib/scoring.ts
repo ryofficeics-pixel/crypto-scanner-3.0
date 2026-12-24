@@ -1,6 +1,6 @@
 import type { Candle } from "./binance";
 import { KLINES_LIMIT } from "./binance";
-import { computeIndicators, type IndicatorSnapshot } from "./indicators";
+import { computeIndicators, lastAtr, type IndicatorSnapshot } from "./indicators";
 import { computeZigZag, detectStructure, type Pivot, type StructureSnapshot } from "./zigzag";
 import { summarizeStructure, type StructureSummary } from "./structure-summary";
 import type { BtcRegime } from "./analytics/btc-regime";
@@ -728,7 +728,7 @@ export function scanSymbol(
     flags,
     reason,
     ...effectivePlan,
-    atr: short ? computeIndicators(original.h1).atr : ind1h.atr,
+    atr: short ? lastAtr(original.h1) : ind1h.atr,
     priceChangePercent: meta.priceChangePercent,
     quoteVolume: meta.quoteVolume,
     candidateReasons: meta.candidateReasons ?? [],

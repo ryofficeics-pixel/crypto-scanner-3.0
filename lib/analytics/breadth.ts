@@ -1,4 +1,4 @@
-import { EMA } from "technicalindicators";
+import { emaSeries } from "../indicators";
 import type { Candle } from "../market/types";
 
 export type MarketRegimeLabel =
@@ -63,7 +63,7 @@ export function universeBreadth(changes: number[]): UniverseBreadth {
 
 function aboveEma(candles: Candle[], period: number): boolean | null {
   if (candles.length < period) return null;
-  const series = EMA.calculate({ period, values: candles.map((candle) => candle.close) });
+  const series = emaSeries(candles.map((candle) => candle.close), period);
   const ema = series.at(-1);
   return ema === undefined || !Number.isFinite(ema) ? null : candles.at(-1)!.close > ema;
 }

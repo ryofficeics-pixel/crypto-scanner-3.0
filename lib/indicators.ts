@@ -1,11 +1,11 @@
 // lib/indicators.ts
-// Wraps the `technicalindicators` npm package for RSI, EMA, MACD, Bollinger
-// Bands, Stoch RSI, ATR. Also computes Heikin-Ashi trend, OBV divergence,
-// and VWAP proximity in-house (no extra dependency).
+// RSI, EMA, MACD, Bollinger Bands, Stoch RSI, ATR, Heikin-Ashi trend, OBV divergence and rolling VWAP distance.
 //
-// v3.1: Added OBV divergence, VWAP (session-approximate), bearish signals
+// The oscillator/average kernel below reproduces `technicalindicators@3.1.0` bit for bit, including its RSI rounding
+// to 2 decimals and its warm-up, without generators or linked lists (RUST-DECISION.md). Operation order
+// matters: reordering floating-point sums changes results. tests/unit/indicator-parity.test.ts checks every field
+// against the library. Inputs are validated candles (finite, prices > 0).
 
-import { RSI, EMA, MACD, BollingerBands, StochasticRSI, ATR } from "technicalindicators";
 import type { Candle } from "./binance";
 
 export type HaTrend = "bullish" | "bearish" | "transitioning" | null;
@@ -37,11 +37,6 @@ export interface IndicatorSnapshot {
   haTrend: HaTrend;
   obvDivergence: ObvDivergence;
   vwapDist: number | null; // % distance from VWAP (positive = above)
-}
-
-function last<T>(arr: T[], offset = 0): T | null {
-  const idx = arr.length - 1 - offset;
-  return idx >= 0 ? arr[idx] : null;
 }
 
 function finiteOrNull(value: number | null | undefined): number | null {
@@ -185,56 +180,156 @@ function computeVwapDist(candles: Candle[], period = 20): number | null {
   return ((close - vwap) / vwap) * 100;
 }
 
+/** Same value as `parseFloat(x.toFixed(2))` for x in [0, 100]; falls back to it near exact halves. */
+function round2(x: number): number {
+  const scaled = x * 100;
+  const floor = Math.floor(scaled);
+  return Math.abs(scaled - floor - 0.5) < 1e-6 ? parseFloat(x.toFixed(2)) : Math.round(scaled) / 100;
+}
+
+/** EMA seeded with the SMA of the first `period` values. Entry 0 is the value at index period - 1. */
+export function emaSeries(values: number[], period: number): number[] {
+  const out: number[] = [];
+  if (values.length < period) return out;
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += values[i];
+  let ema = sum / period;
+  const exponent = 2 / (period + 1);
+  // Library quirk: a seed of exactly 0 is advanced once more with the same value (reachable only via the MACD signal line).
+  if (ema === 0) ema = values[period - 1] * exponent;
+  out.push(ema);
+  for (let i = period; i < values.length; i++) {
+    ema = (values[i] - ema) * exponent + ema;
+    out.push(ema);
+  }
+  return out;
+}
+
+/** Wilder RSI rounded to 2 decimals. Entry 0 is the value at index `period`. */
+function rsiSeries(values: number[], period: number): number[] {
+  const out: number[] = [];
+  let gain = 0, loss = 0;
+  for (let i = 1; i < values.length; i++) {
+    const up = values[i] - values[i - 1];
+    const down = values[i - 1] - values[i];
+    if (i <= period) {
+      if (up > 0) gain += up;
+      if (down > 0) loss += down;
+      if (i < period) continue;
+      gain /= period;
+      loss /= period;
+    } else {
+      gain = (gain * (period - 1) + (up > 0 ? up : 0)) / period;
+      loss = (loss * (period - 1) + (down > 0 ? down : 0)) / period;
+    }
+    out.push(loss === 0 ? 100 : gain === 0 ? 0 : round2(100 - 100 / (1 + gain / loss)));
+  }
+  return out;
+}
+
+/** Rolling SMA with a running sum. Entry 0 is the value at index period - 1. */
+function smaSeries(values: number[], period: number): number[] {
+  const out: number[] = [];
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    if (i >= period) sum = sum - values[i - period] + values[i]; else sum += values[i];
+    if (i >= period - 1) out.push(sum / period);
+  }
+  return out;
+}
+
+/** %K of the RSI within its own `period` window; K and D are 3-bar SMAs of it (see computeIndicators). */
+function stochasticOfRsi(rsi: number[], period: number): number[] {
+  const out: number[] = [];
+  let high = 0, low = Infinity;
+  for (let i = 0; i < rsi.length; i++) {
+    if (i >= period) {
+      const start = i - period + 1;
+      // Library quirk kept: a rescan stops at an RSI of exactly 0.
+      if (rsi[i - period] === high) {
+        if (rsi[start]) high = rsi[start];
+        for (let j = start + 1; j <= i && rsi[j]; j++) if (high <= rsi[j]) high = rsi[j];
+      }
+      if (rsi[i - period] === low) {
+        if (rsi[start]) low = rsi[start];
+        for (let j = start + 1; j <= i && rsi[j]; j++) if (low >= rsi[j]) low = rsi[j];
+      }
+    }
+    if (high <= rsi[i]) high = rsi[i];
+    if (low >= rsi[i]) low = rsi[i];
+    if (i < period - 1) continue;
+    const k = (rsi[i] - low) / (high - low) * 100;
+    out.push(Number.isNaN(k) ? 0 : k);
+  }
+  return out;
+}
+
+/** Last Wilder ATR(period), or null before warm-up. */
+export function lastAtr(candles: Candle[], period = 14): number | null {
+  if (candles.length <= period) return null;
+  const range = (i: number) => {
+    const { high, low } = candles[i];
+    const previous = candles[i - 1].close;
+    return Math.max(high - low, Math.abs(high - previous), Math.abs(low - previous));
+  };
+  let sum = 0;
+  for (let i = 1; i <= period; i++) sum += range(i);
+  let atr = sum / period;
+  const exponent = 1 / period;
+  for (let i = period + 1; i < candles.length; i++) atr = (range(i) - atr) * exponent + atr;
+  return finiteOrNull(atr);
+}
+
 export function computeIndicators(candles: Candle[]): IndicatorSnapshot {
   const closes  = candles.map((c) => c.close);
-  const highs   = candles.map((c) => c.high);
-  const lows    = candles.map((c) => c.low);
   const volumes = candles.map((c) => c.volume);
 
-  const rsiSeries    = RSI.calculate({ period: 14, values: closes });
-  const ema20Series  = EMA.calculate({ period: 20, values: closes });
-  const ema50Series  = EMA.calculate({ period: 50, values: closes });
-  const ema200Series = EMA.calculate({ period: 200, values: closes });
-  const macdSeries   = MACD.calculate({
-    values: closes, fastPeriod: 12, slowPeriod: 26, signalPeriod: 9,
-    SimpleMAOscillator: false, SimpleMASignal: false
-  });
-  const bbSeries       = BollingerBands.calculate({ period: 20, values: closes, stdDev: 2 });
-  const stochRsiSeries = StochasticRSI.calculate({
-    values: closes, rsiPeriod: 14, stochasticPeriod: 14, kPeriod: 3, dPeriod: 3
-  });
-  const atrSeries  = ATR.calculate({ period: 14, high: highs, low: lows, close: closes });
+  const rsi    = rsiSeries(closes, 14);
+  const ema20  = emaSeries(closes, 20);
+  const ema50  = emaSeries(closes, 50);
+  const ema200 = emaSeries(closes, 200);
+
+  const slow       = emaSeries(closes, 26);
+  const fast       = emaSeries(closes, 12).slice(26 - 12);
+  const macdLine   = slow.map((value, i) => fast[i] - value);
+  const signal     = emaSeries(macdLine, 9);
+  const macdHist   = signal.map((value, i) => macdLine[i + 8] - value);
+
+  const bbMiddle = smaSeries(closes, 20).at(-1);
+  let bbWidth: number | null = null;
+  if (bbMiddle !== undefined) {
+    let squares = 0;
+    for (let i = closes.length - 20; i < closes.length; i++) squares += (closes[i] - bbMiddle) ** 2;
+    bbWidth = Math.sqrt(squares / 20) * 2;
+  }
+
+  const stochK = smaSeries(stochasticOfRsi(rsi, 14), 3);
+  const stochD = smaSeries(stochK, 3);
   const volumeAvg20 = volumes.length >= 20
     ? volumes.slice(-20).reduce((a, b) => a + b, 0) / 20
     : null;
 
-  const lastMacd  = last(macdSeries, 0);
-  const prevMacd  = last(macdSeries, 1);
-  const prev2Macd = last(macdSeries, 2);
-  const lastBb    = last(bbSeries, 0);
-  const lastStoch = last(stochRsiSeries, 0);
-  const prevStoch = last(stochRsiSeries, 1);
-
   return {
-    rsi:           finiteOrNull(last(rsiSeries, 0)),
-    rsiPrev:       finiteOrNull(last(rsiSeries, 1)),
-    ema20:         finiteOrNull(last(ema20Series, 0)),
-    ema50:         finiteOrNull(last(ema50Series, 0)),
-    ema200:        finiteOrNull(last(ema200Series, 0)),
-    ema20Prev:     finiteOrNull(last(ema20Series, 1)),
-    ema50Prev:     finiteOrNull(last(ema50Series, 1)),
-    macdHist:      finiteOrNull(lastMacd?.histogram),
-    macdHistPrev:  finiteOrNull(prevMacd?.histogram),
-    macdHistPrev2: finiteOrNull(prev2Macd?.histogram),
-    macdLine:      finiteOrNull(lastMacd?.MACD),
-    macdSignal:    finiteOrNull(lastMacd?.signal),
-    bbUpper:       finiteOrNull(lastBb?.upper),
-    bbLower:       finiteOrNull(lastBb?.lower),
-    bbMiddle:      finiteOrNull(lastBb?.middle),
-    stochRsiK:     finiteOrNull(lastStoch?.k),
-    stochRsiKPrev: finiteOrNull(prevStoch?.k),
-    stochRsiD:     finiteOrNull(lastStoch?.d),
-    atr:           finiteOrNull(last(atrSeries, 0)),
+    rsi:           finiteOrNull(rsi.at(-1)),
+    rsiPrev:       finiteOrNull(rsi.at(-2)),
+    ema20:         finiteOrNull(ema20.at(-1)),
+    ema50:         finiteOrNull(ema50.at(-1)),
+    ema200:        finiteOrNull(ema200.at(-1)),
+    ema20Prev:     finiteOrNull(ema20.at(-2)),
+    ema50Prev:     finiteOrNull(ema50.at(-2)),
+    macdHist:      finiteOrNull(macdHist.at(-1)),
+    macdHistPrev:  finiteOrNull(macdHist.at(-2)),
+    macdHistPrev2: finiteOrNull(macdHist.at(-3)),
+    macdLine:      finiteOrNull(macdLine.at(-1)),
+    macdSignal:    finiteOrNull(signal.at(-1) || null), // the library reports a signal of exactly 0 as undefined
+    bbUpper:       bbWidth === null ? null : finiteOrNull(bbMiddle! + bbWidth),
+    bbLower:       bbWidth === null ? null : finiteOrNull(bbMiddle! - bbWidth),
+    bbMiddle:      finiteOrNull(bbMiddle),
+    // K and D are published together, once D has warmed up.
+    stochRsiK:     stochD.length >= 1 ? finiteOrNull(stochK.at(-1)) : null,
+    stochRsiKPrev: stochD.length >= 2 ? finiteOrNull(stochK.at(-2)) : null,
+    stochRsiD:     finiteOrNull(stochD.at(-1)),
+    atr:           lastAtr(candles),
     volume:        Number.isFinite(volumes.at(-1)) ? volumes.at(-1)! : 0,
     volumeAvg20:   finiteOrNull(volumeAvg20),
     close:         Number.isFinite(closes.at(-1)) ? closes.at(-1)! : 0,

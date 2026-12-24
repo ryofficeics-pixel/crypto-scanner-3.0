@@ -1,0 +1,30 @@
+/** Stage breakdown of the per-symbol compute path on the captured snapshot. */
+import { computeIndicators } from "@/lib/indicators";
+import { computeZigZag, detectStructure } from "@/lib/zigzag";
+import { findLiquidityZones } from "@/lib/smc";
+import { detectPattern } from "@/lib/patterns";
+import { volatilityProfile } from "@/lib/analytics/volatility";
+import { computeMarketContext, scanPerpetual, scanSymbol } from "@/lib/scoring";
+import { rankCandidates } from "@/lib/market/candidates";
+import { runBacktest } from "@/research/backtest/runner";
+import { loadHistory, loadScreen, measure, parseSymbol } from "./common";
+
+const screen = loadScreen();
+const picked = rankCandidates(screen.tickers, { deepScanCount: 100, seed: "bench" }).map((t) => t);
+const parsed = picked.map((t) => parseSymbol(screen.raw[t.symbol], screen.capturedAt));
+const btc = parseSymbol(screen.raw.BTCUSDT, screen.capturedAt);
+const context = computeMarketContext(btc);
+const contexts = { LONG: context, SHORT: computeMarketContext(btc, "SHORT") };
+const meta = (i: number) => ({ priceChangePercent: 0, quoteVolume: picked[i].quoteVolume, livePrice: parsed[i].h1.at(-1)!.close });
+const show = (name: string, fn: () => unknown) => console.log(name.padEnd(34), JSON.stringify(measure(fn)));
+show("100 parse JSON + validate (3 tf)", () => picked.map((t) => parseSymbol(screen.raw[t.symbol], screen.capturedAt)));
+show("100 JSON.parse only", () => picked.map((t) => Object.values(screen.raw[t.symbol]).map((x) => JSON.parse(x))));
+show("100 computeIndicators (3 tf)", () => parsed.map((c) => [computeIndicators(c.m15), computeIndicators(c.h1), computeIndicators(c.h4)]));
+show("100 structure/zones/patterns", () => parsed.map((c) => { const p = computeZigZag(c.h4, 2.5); const q = computeZigZag(c.h1, 2); return [detectStructure(c.h4, p), findLiquidityZones(p, c.h4), detectPattern(p, c.h4), detectPattern(q, c.h1)]; }));
+show("100 volatilityProfile", () => parsed.map((c, i) => volatilityProfile(c.m15, c.h1, picked[i].quoteVolume)));
+show("100 scanSymbol spot", () => parsed.map((c, i) => scanSymbol(picked[i].symbol, c, meta(i), { marketContext: context })));
+show("100 scanPerpetual (both sides)", () => parsed.map((c, i) => scanPerpetual(picked[i].symbol, c, meta(i), { contexts })));
+show("rankCandidates all tickers", () => rankCandidates(screen.tickers, { deepScanCount: 100, seed: "bench" }));
+const dataset = loadHistory();
+const config = { stepHours: 12, warmupDays: 45, deepScanCount: 25, portfolio: { initialEquity: 10_000, riskPerTrade: 0.01, maxConcurrentPositions: 4 }, seed: "bench", ablations: [], splits: { train: 0.6, validation: 0.8 }, folds: 4 };
+const t = performance.now(); const report = runBacktest(dataset, config); console.log("backtest 200d x10, 12h step", Math.round(performance.now() - t), "ms; signals", report.trades.length);

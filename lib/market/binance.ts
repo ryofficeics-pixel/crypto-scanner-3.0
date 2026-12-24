@@ -69,7 +69,11 @@ async function getRollingChanges(symbols: string[], fetcher: Fetcher): Promise<{
   return { values, failedBatches };
 }
 
-export async function getMarketOverview(fetcher: Fetcher = fetch): Promise<MarketOverview> {
+/**
+ * `rolling1h: false` skips the 1h-change batches (one heavy request per 100 symbols) for callers that do not rank spot
+ * candidates; `shortTermChangePercent` is then null, never estimated.
+ */
+export async function getMarketOverview(fetcher: Fetcher = fetch, options: { rolling1h?: boolean } = {}): Promise<MarketOverview> {
   const payload = await fetchJson(`${BASE_URL}/api/v3/ticker/24hr`, {
     source: "Binance 24h tickers",
     timeoutMs: 6_000,
@@ -102,7 +106,7 @@ export async function getMarketOverview(fetcher: Fetcher = fetch): Promise<Marke
   }
   if (bySymbol.size === 0) throw new Error("Binance returned no valid USDT tickers");
 
-  const rolling = await getRollingChanges([...bySymbol.keys()], fetcher);
+  const rolling = options.rolling1h === false ? { values: new Map<string, number>(), failedBatches: 0 } : await getRollingChanges([...bySymbol.keys()], fetcher);
   const tickers = [...bySymbol.values()].map((ticker) => ({
     ...ticker,
     shortTermChangePercent: rolling.values.get(ticker.symbol) ?? null,
@@ -116,29 +120,31 @@ export async function getMarketOverview(fetcher: Fetcher = fetch): Promise<Marke
   };
 }
 
+const optionalAmount = (value: unknown): number | undefined => {
+  if (value === undefined) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : undefined;
+};
+
+/** Hot path (~750 rows per symbol): index access and plain comparisons, no iterators or intermediate arrays. */
 export function parseCandle(item: unknown): Candle | null {
   if (!Array.isArray(item) || item.length < 7) return null;
-  const [openTime, open, high, low, close, volume, closeTime, quoteVolume, trades, takerBuyVolume] = item;
-  const parsed: Candle = {
-    openTime: Number(openTime),
-    open: Number(open),
-    high: Number(high),
-    low: Number(low),
-    close: Number(close),
-    volume: Number(volume),
-    closeTime: Number(closeTime),
-  };
-  const values = Object.values(parsed);
-  if (values.some((value) => !Number.isFinite(value)) || parsed.openTime < 0 || parsed.closeTime <= parsed.openTime) return null;
-  if (parsed.open <= 0 || parsed.high <= 0 || parsed.low <= 0 || parsed.close <= 0 || parsed.volume < 0) return null;
-  if (parsed.high < Math.max(parsed.open, parsed.close) || parsed.low > Math.min(parsed.open, parsed.close) || parsed.low > parsed.high) return null;
-  const optional = (value: unknown) => {
-    const number = Number(value);
-    return value !== undefined && Number.isFinite(number) && number >= 0 ? number : undefined;
-  };
-  const quote = optional(quoteVolume);
-  const count = optional(trades);
-  const takerBuy = optional(takerBuyVolume);
+  const openTime = Number(item[0]);
+  const open = Number(item[1]);
+  const high = Number(item[2]);
+  const low = Number(item[3]);
+  const close = Number(item[4]);
+  const volume = Number(item[5]);
+  const closeTime = Number(item[6]);
+  if (!(Number.isFinite(openTime) && Number.isFinite(open) && Number.isFinite(high) && Number.isFinite(low)
+    && Number.isFinite(close) && Number.isFinite(volume) && Number.isFinite(closeTime))) return null;
+  if (openTime < 0 || closeTime <= openTime) return null;
+  if (open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0) return null;
+  if (high < open || high < close || low > open || low > close) return null;
+  const parsed: Candle = { openTime, open, high, low, close, volume, closeTime };
+  const quote = optionalAmount(item[7]);
+  const count = optionalAmount(item[8]);
+  const takerBuy = optionalAmount(item[9]);
   if (quote !== undefined) parsed.quoteVolume = quote;
   if (count !== undefined) parsed.trades = count;
   if (takerBuy !== undefined) parsed.takerBuyVolume = takerBuy;

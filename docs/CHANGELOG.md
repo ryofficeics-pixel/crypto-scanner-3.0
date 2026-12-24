@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.9.2 — 2026-12-24 · performance only, `SIGNAL_VERSION` unchanged (v6.1.0)
+Changed
+- Indicator kernel rewritten without `technicalindicators` (now dev-only). Output bit-identical; indicator time −95%, backtests ~20× faster.
+- `parseCandle`: same validation, −28% parse time.
+- Futures and holdings scans no longer request rolling 1h changes, which they never used (8 fewer requests). Spot scans reuse the BTC/ETH context candles (6 fewer).
+- Gate-only holdings are scanned first (shorter spot scans). Entries in `failures` may appear in a different order.
+Added
+- `rust-engine/`: isolated experiment, not used by the app. Decision: NO-GO (`RUST-DECISION.md`).
+
 ## 6.9.1 — 2026-12-20 · research only, `SIGNAL_VERSION` unchanged (v6.1.0)
 Added
 - Pre-registered spot edge experiment (docs/research/SPOT_EDGE_V62.md, `research/signals/spot-edge-experiment.ts`).

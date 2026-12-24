@@ -1,4 +1,4 @@
-import { EMA } from "technicalindicators";
+import { emaSeries } from "@/lib/indicators";
 import { rankCandidates } from "@/lib/market/candidates";
 import { computeMarketContext, scanPerpetual, scanSymbol, type EvidenceFamilies, type ScanResult, type SignalRules } from "@/lib/scoring";
 import { btcRegimeFromDaily, dailyFromIntraday } from "@/lib/analytics/btc-regime";
@@ -78,6 +78,10 @@ export function generateDecisions(dataset: Dataset, config: RunnerConfig, ablate
     const btcReady = btcWindow && btcWindow.h1.length >= 20 && btcWindow.h4.length >= 20 ? btcWindow : null;
     const benchmark = btc && btcReady ? { symbol: "BTCUSDT", m15: windowAt(btc.m15, time), ...btcReady } : null;
     const btcRegime = btcRegimeFromDaily(btcDaily, time);
+    // Same for every candidate at this time.
+    const contexts = btcReady
+      ? { LONG: computeMarketContext(btcReady, "LONG"), SHORT: dataset.marketType === "SPOT" ? undefined : computeMarketContext(btcReady, "SHORT") }
+      : {};
     for (const candidate of selected) {
       const series = dataset.series.get(candidate.symbol)!;
       const slices = { m15: windowAt(series.m15, time), h1: windowAt(series.h1, time), h4: windowAt(series.h4, time) };
@@ -98,12 +102,12 @@ export function generateDecisions(dataset: Dataset, config: RunnerConfig, ablate
       };
       let result: ScanResult | null;
       if (dataset.marketType === "SPOT") {
-        result = scanSymbol(candidate.symbol, slices, meta, { side: "LONG", marketType: "SPOT", marketContext: btcReady ? computeMarketContext(btcReady, "LONG") : undefined, benchmark, now: time, ablate, rules: config.rules, btcRegime });
+        result = scanSymbol(candidate.symbol, slices, meta, { side: "LONG", marketType: "SPOT", marketContext: contexts.LONG, benchmark, now: time, ablate, rules: config.rules, btcRegime });
       } else {
         const lastFunding = fundingAt(series.funding, time);
         const hours = interval(series.funding.filter((event) => event.time <= time));
         result = scanPerpetual(candidate.symbol, slices, meta, {
-          contexts: btcReady ? { LONG: computeMarketContext(btcReady, "LONG"), SHORT: computeMarketContext(btcReady, "SHORT") } : {},
+          contexts,
           funding: lastFunding ? toFundingSignal(candidate.symbol, lastFunding.rate, hours ?? 8) : undefined,
           fundingRate: lastFunding?.rate ?? null,
           fundingIntervalHours: hours,
@@ -156,8 +160,8 @@ export function emaBaselineTrades(dataset: Dataset, config: RunnerConfig, simula
       const h1 = windowAt(series.h1, time, 60);
       if (h4.length < 60 || h1.length < 30) continue;
       const closes = h4.map((candle) => candle.close);
-      const ema20 = EMA.calculate({ period: 20, values: closes }).at(-1);
-      const ema50 = EMA.calculate({ period: 50, values: closes }).at(-1);
+      const ema20 = emaSeries(closes, 20).at(-1);
+      const ema50 = emaSeries(closes, 50).at(-1);
       const atr = atrSeries(h1).at(-1);
       if (ema20 === undefined || ema50 === undefined || !atr) continue;
       const long = ema20 > ema50;

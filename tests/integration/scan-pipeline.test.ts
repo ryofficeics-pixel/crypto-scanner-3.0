@@ -47,6 +47,26 @@ describe("scan pipeline with mocked providers", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  it("requests nothing it does not use", async () => {
+    const urls = async (params: Parameters<typeof runScan>[0], deps: Parameters<typeof runScan>[1] = {}) => {
+      const seen: string[] = [];
+      const { fetcher } = mockMarket({ gateOnly: ["ZEREBROUSDT"] });
+      const { status, body } = await runScan(params, { ...deps, fetcher: (input) => { seen.push(String(input)); return fetcher(input); } });
+      expect(status).toBe(200);
+      return { seen, scan: body as ScanResponseBody };
+    };
+    const rolling = (seen: string[]) => seen.filter((url) => url.includes("/api/v3/ticker?")).length;
+    const spotScan = await urls(spot, { holdings: ["ZEREBROUSDT"] });
+    expect(rolling(spotScan.seen)).toBe(1); // 1h change ranks spot candidates
+    expect(new Set(spotScan.seen).size).toBe(spotScan.seen.length); // BTC/ETH context candles are reused
+    expect(spotScan.scan.results.some((r) => r.symbol === "BTCUSDT") && spotScan.scan.results.some((r) => r.symbol === "ETHUSDT")).toBe(true);
+    // Gate-only holdings need three sequential round trips, so they start before the first candidate.
+    const first = (part: string) => spotScan.seen.findIndex((url) => url.includes(part));
+    expect(first("/spot/currency_pairs/ZEREBRO_USDT")).toBeLessThan(spotScan.seen.findIndex((url) => /klines\?symbol=C\d+XUSDT/.test(url)));
+    expect(rolling((await urls({ ...spot, market: "futures" })).seen)).toBe(0);
+    expect(rolling((await urls({ ...spot, market: "combined" }, { holdingsOnly: true, holdings: ["BTCUSDT", "ZEREBROUSDT"] })).seen)).toBe(0);
+  });
+
   it("fails closed with 502 when the required spot overview fails", async () => {
     const { fetcher } = mockMarket({ fail: { "/api/v3/ticker/24hr": 503 } });
     const { status, body } = await runScan(spot, { fetcher });

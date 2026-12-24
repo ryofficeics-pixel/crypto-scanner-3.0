@@ -19,4 +19,13 @@ Rules
 
 UI (5.0): `components/scanner/*`, hash routes `#/<view>[/asset/<market:symbol:exchange>]`, chart via `/api/candles` + lazy `lightweight-charts`. UI never recomputes scores. Docs: `docs/UI_DESIGN_SYSTEM.md`, `docs/MOBILE_UX_TEST_REPORT.md`. Kill any server on :3100 before e2e (`reuseExistingServer`).
 
+Indicators: `lib/indicators.ts` is an in-house kernel, bit-identical to `technicalindicators` (dev-only test oracle). Floating-point operation order is part of the contract; run `tests/unit/indicator-parity.test.ts` after any edit.
+
+Rust experiment (`rust-engine/`, decision: `RUST-DECISION.md`): not used by the app, build or CI. Never import it from `app/`, `lib/` or `components/`. It ports signal v6.1.0; re-port or delete it when signal logic changes.
+- Build/test: `cd rust-engine && cargo test --release && cargo build --release && cargo build --release --target wasm32-unknown-unknown --lib` (needs `rustup target add wasm32-unknown-unknown`)
+- Data (repo root, ~2 min, public endpoints): `npx tsx rust-engine/bench/fetch-dataset.ts`; optional `bench/capture-stream.ts`
+- Parity: `npx tsx rust-engine/bench/parity.ts`; engine hash across commits: `bench/fingerprint.ts screen|spot|perp`
+- Bench: `rust-engine/target/release/bench`, then `node --expose-gc --import tsx rust-engine/bench/bench.ts [wasm]`; live: `bench/live-scan.ts`, `bench/timeline.ts`
+- Dependencies: serde, serde_json, rayon (native). Add none without a measured need.
+
 Map: see `docs/audit/REPOSITORY_MAP.md`. Data sources: `docs/audit/DATA_SOURCE_MATRIX.md`.

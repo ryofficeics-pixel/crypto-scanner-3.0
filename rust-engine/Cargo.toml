@@ -1,0 +1,21 @@
+[package]
+name = "scanner-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Experimental, non-production port of the scanner decision core. See ../RUST-DECISION.md."
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
